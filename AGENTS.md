@@ -39,3 +39,12 @@ Docs: https://docs.expo.dev/eas/index.md
 - If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
 - Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
 - Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
+
+## Runaway project notes
+
+- Product source of truth: the "Run Rivals: product concept" Claude Doc (app name is Runaway).
+- Manual run logging is the primary input. Apple Health and Garmin Connect are optional sync. Strava is links only: never call the Strava API.
+- Keep rules in `src/domain/` pure (no React, no Supabase) and covered by `npm test`.
+- Screens talk to `useAppData().repo`, never to Supabase directly, so demo mode keeps working.
+- Store metres and seconds; convert only for display. Default units are km.
+- Run `npm test`, `npm run typecheck` and `npm run lint` before declaring work done.

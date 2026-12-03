@@ -1,0 +1,94 @@
+import { Image } from 'expo-image';
+import { useLocalSearchParams } from 'expo-router';
+import { openBrowserAsync } from 'expo-web-browser';
+import { useState } from 'react';
+import { Pressable, View } from 'react-native';
+
+import { RunCard, relativeTime } from '@/components/run-card';
+import { ThemedText } from '@/components/themed-text';
+import { Button, Card, ErrorText, Field, Loading, Screen, SectionTitle } from '@/components/ui';
+import { Spacing } from '@/constants/theme';
+import { LINK_LABELS, classifyLink } from '@/domain/links';
+import { TRUST_LABELS } from '@/domain/trust';
+import { useAppData, useQuery } from '@/data';
+
+/** Run detail: stats, photos, links, reactions and comments. */
+export default function RunScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const { me, repo, invalidate } = useAppData();
+  const { data, error, loading } = useQuery((r) => r.getRun(id), [id]);
+  const [comment, setComment] = useState('');
+
+  if (loading && !data) return <Loading />;
+  if (!data)
+    return (
+      <Screen>
+        <ErrorText error={error ?? 'Run not found'} />
+      </Screen>
+    );
+
+  const { run, user, reactions, comments } = data;
+  const photos = run.attachments.filter((a) => a.kind === 'photo');
+  const links = run.attachments.filter((a) => a.kind === 'link');
+
+  return (
+    <Screen>
+      <RunCard
+        run={run}
+        user={user}
+        units={me?.units ?? 'km'}
+        reactions={reactions}
+        commentCount={comments.length}
+        meId={me?.id}
+        onReact={async (emoji) => {
+          await repo.react(run.id, emoji);
+          invalidate();
+        }}
+      />
+      <ThemedText type="small" themeColor="textSecondary">
+        {TRUST_LABELS[run.trustLevel].badge} {TRUST_LABELS[run.trustLevel].label}
+        {run.source === 'manual' ? ' · logged by hand' : ''}
+      </ThemedText>
+
+      {photos.length ? (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two }}>
+          {photos.map((p) => (
+            <Image key={p.id} source={{ uri: p.url }} style={{ width: 160, height: 160, borderRadius: 12 }} />
+          ))}
+        </View>
+      ) : null}
+
+      {links.map((l) => (
+        <Pressable key={l.id} onPress={() => openBrowserAsync(l.url)}>
+          <Card>
+            <ThemedText type="smallBold">{l.previewTitle ?? LINK_LABELS[classifyLink(l.url)]}</ThemedText>
+            <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+              {l.url}
+            </ThemedText>
+          </Card>
+        </Pressable>
+      ))}
+
+      <SectionTitle>Comments</SectionTitle>
+      {comments.map((c) => (
+        <Card key={c.id}>
+          <ThemedText type="small" themeColor="textSecondary">
+            {c.userId === me?.id ? 'You' : 'Friend'} · {relativeTime(c.createdAt)}
+          </ThemedText>
+          <ThemedText>{c.body}</ThemedText>
+        </Card>
+      ))}
+      <Field label="Add a comment" value={comment} onChangeText={setComment} placeholder="Nice one!" maxLength={1000} />
+      <Button
+        title="Post comment"
+        variant="secondary"
+        disabled={!comment.trim()}
+        onPress={async () => {
+          await repo.comment(run.id, comment.trim());
+          setComment('');
+          invalidate();
+        }}
+      />
+    </Screen>
+  );
+}
