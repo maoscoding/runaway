@@ -142,6 +142,13 @@ export class SupabaseRepository implements Repository {
     return toUser(row);
   }
 
+  async signInAsGuest(displayName: string) {
+    // Supabase anonymous sign-in ("Allow anonymous sign-ins" must be on). The profile trigger
+    // picks up display_name. The session lives in AsyncStorage, so the account is tied to this phone.
+    const { error } = await this.db.auth.signInAnonymously({ options: { data: { display_name: displayName } } });
+    if (error) throw new Error(error.message);
+  }
+
   async signInWithEmail(email: string) {
     // A typed code rather than a link: links can't open Expo Go reliably on a friend's phone.
     // The Supabase email templates must show {{ .Token }} (see README, "Supabase setup").

@@ -217,6 +217,11 @@ export class DemoRepository implements Repository {
     this.signedIn = true;
   }
 
+  async signInAsGuest(displayName: string) {
+    if (displayName) this.user(this.meId).displayName = displayName;
+    this.signedIn = true;
+  }
+
   async verifyEmailCode() {
     this.signedIn = true;
   }

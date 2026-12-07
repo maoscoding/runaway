@@ -1,9 +1,10 @@
 import { Link, router } from 'expo-router';
+import { useState } from 'react';
 import { View } from 'react-native';
 
 import { PressableScale } from '@/components/pressable-scale';
 import { ThemedText } from '@/components/themed-text';
-import { Button, Card, Empty, ErrorText, Loading, Screen, SectionTitle } from '@/components/ui';
+import { Button, Card, Empty, ErrorText, Field, Loading, Screen, SectionTitle } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
 import { FORMAT_INFO, challengeStatus, timeLeftLabel } from '@/domain/challenge';
 import { buildLeaderboard } from '@/domain/scoring';
@@ -48,6 +49,7 @@ export default function Challenges() {
   return (
     <Screen refresh={refresh}>
       <Button title="New challenge" onPress={() => router.push('/challenge/new')} />
+      <JoinWithCode />
       <ErrorText error={error} />
       {data?.length === 0 ? (
         <Empty title="No challenges yet" body="Create one and send the link to your friends." />
@@ -101,5 +103,35 @@ function RankBadge({ rank }: { rank?: { rank: number; of: number } }) {
         {label}
       </ThemedText>
     </View>
+  );
+}
+
+/** Type the code from a friend's invite; opens the same invite screen as the link. */
+function JoinWithCode() {
+  const [open, setOpen] = useState(false);
+  const [code, setCode] = useState('');
+  const trimmed = code.trim().toLowerCase();
+  if (!open) return <Button title="Join with a code" variant="secondary" onPress={() => setOpen(true)} />;
+  return (
+    <Card>
+      <Field
+        label="Invite code"
+        value={code}
+        onChangeText={setCode}
+        autoCapitalize="none"
+        autoCorrect={false}
+        placeholder="e.g. 3f9a1c0b7e2d"
+        autoFocus
+      />
+      <Button
+        title="Find challenge"
+        disabled={!trimmed}
+        onPress={() => {
+          router.push({ pathname: '/invite/[code]', params: { code: trimmed } });
+          setOpen(false);
+          setCode('');
+        }}
+      />
+    </Card>
   );
 }

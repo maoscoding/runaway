@@ -45,21 +45,18 @@ The app is already pointed at the Runaway Supabase project. These steps set up i
 
 This creates all the tables, the members-only security rules, challenge chat, start options, the photo bucket, and turns on live updates (Realtime) for chat messages.
 
-**2. Make sign-in emails show a code.** Friends sign in by typing a 6-digit code from an email, which works in Expo Go with no links to set up.
-1. Go to **Authentication** → **Emails** (under Notifications) → **Templates**.
-2. Open **Magic link**. Set the subject to `Your Runaway sign-in code` and replace the whole message body with:
-   ```html
-   <h2>Your Runaway sign-in code</h2>
-   <p>Type this code in the app: <strong>{{ .Token }}</strong></p>
-   <p>It works for 1 hour.</p>
-   ```
-   Press **Save changes**.
-3. Do the same for **Confirm sign up** (new users get this one on their first sign-in).
+**2. Turn on guest sign-in.** While testing, friends sign in by just typing their name (Supabase "anonymous sign-ins"). No emails are involved.
+1. Go to **Authentication** → **Sign In / Providers**.
+2. Switch on **Allow anonymous sign-ins** and press **Save changes**.
 
-**3. Let anyone receive sign-in emails.** Supabase's built-in email only sends to members of your Supabase team, and only 2 emails an hour. To send to friends, use your own email account (for example Gmail):
-1. In your Google account, turn on 2-Step Verification, then create an app password at [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords) (name it "Runaway"). Copy the 16-letter password.
-2. In Supabase go to **Authentication** → **Emails** → **SMTP Settings**, switch on **Enable custom SMTP**, and fill in: sender email = your Gmail address, sender name = `Runaway`, host = `smtp.gmail.com`, port = `465`, username = your Gmail address, password = the app password.
-3. Press **Save changes**. Then under **Authentication** → **Rate Limits**, raise "emails sent per hour" if you like (30 is plenty).
+A guest account lives on that phone only: signing out or deleting Expo Go loses it.
+
+**3. (Optional) Email sign-in.** The sign-in screen also has "Sign in with email instead", which emails a 6-digit code. Supabase's built-in email only sends to members of your Supabase team, 2 emails an hour, so this is mainly for you. To use it, go to **Authentication** → **Emails** → **Templates**, and in both **Magic link** and **Confirm sign up** replace the body with:
+```html
+<h2>Your Runaway sign-in code</h2>
+<p>Type this code in the app: <strong>{{ .Token }}</strong></p>
+```
+To send to anyone, set up your own sender under **Authentication** → **Emails** → **SMTP Settings** (for example Gmail with an app password: host `smtp.gmail.com`, port `465`).
 
 **4. Share it.** `npx eas-cli@latest update --branch preview --environment preview --message "Test"`. The Supabase URL and key travel inside the update from `app.json`, so you don't need a `.env` or any EAS environment variables.
 

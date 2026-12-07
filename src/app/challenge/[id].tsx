@@ -63,7 +63,10 @@ export default function ChallengeScreen() {
   const invite = async () => {
     if (!inviteCode) return;
     const url = Linking.createURL(`/invite/${inviteCode}`);
-    await Share.share({ message: `Join "${challenge.title}" on Runaway: ${url}`, url });
+    // The code is there too: links don't always open Expo Go, but "Join with a code" always works.
+    await Share.share({
+      message: `Join "${challenge.title}" on Runaway: ${url}\n\nOr open Runaway, go to Challenges, tap "Join with a code" and type ${inviteCode}`,
+    });
   };
 
   const rematch = async () => {
