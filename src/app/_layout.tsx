@@ -30,8 +30,9 @@ function RootStack() {
 
   if (loadingMe) return null;
 
+  // Solid header: screen content always starts below it, never under it.
   return (
-    <Stack screenOptions={{ headerBackButtonDisplayMode: 'minimal' }}>
+    <Stack screenOptions={{ headerBackButtonDisplayMode: 'minimal', headerTransparent: false }}>
       <Stack.Protected guard={!!me}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="challenge/new" options={{ title: 'New challenge', presentation: 'modal' }} />

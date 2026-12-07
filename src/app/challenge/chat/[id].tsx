@@ -78,6 +78,7 @@ export default function ChallengeChat() {
       <Stack.Screen options={{ title: detail.data ? `${detail.data.challenge.title} chat` : 'Chat' }} />
       <FlatList
         inverted
+        contentInsetAdjustmentBehavior="automatic"
         data={messages}
         keyExtractor={(m) => m.id}
         keyboardDismissMode="interactive"
