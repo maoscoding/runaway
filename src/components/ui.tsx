@@ -1,13 +1,13 @@
 import type { ReactNode } from 'react';
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   TextInput,
   View,
+  KeyboardAvoidingView,
+  Platform,
   type StyleProp,
   type TextInputProps,
   type ViewStyle,
