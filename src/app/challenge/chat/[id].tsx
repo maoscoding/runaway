@@ -1,5 +1,5 @@
 import { Stack, useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, StyleSheet, TextInput, View } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -31,12 +31,21 @@ export default function ChallengeChat() {
   // New messages from anyone (including this phone) arrive here.
   useEffect(() => repo.subscribeToMessages(id, (m) => setLive((list) => [...list, m])), [repo, id]);
 
-  // Newest first, for the inverted list. Merge by id so nothing shows twice.
+  // Oldest first. Merge by id so nothing shows twice.
+  // (Not an inverted list: iOS 26 applies its header blur to the flipped list, which smudged the messages.)
   const messages = useMemo(() => {
     const byId = new Map<string, ChatMessage>();
     for (const m of [...(history.data ?? []), ...live]) byId.set(m.id, m);
-    return [...byId.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return [...byId.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }, [history.data, live]);
+
+  // Keep the newest message in view: on open, on new messages, and when the keyboard opens.
+  const listRef = useRef<FlatList<ChatMessage>>(null);
+  const scrolledOnce = useRef(false);
+  const scrollToNewest = () => {
+    listRef.current?.scrollToEnd({ animated: scrolledOnce.current });
+    scrolledOnce.current = true;
+  };
 
   const names = useMemo(
     () => new Map((detail.data?.users ?? []).map((u) => [u.id, u.id === me?.id ? 'You' : u.displayName])),
@@ -77,16 +86,16 @@ export default function ChallengeChat() {
     <Animated.View style={[{ flex: 1, backgroundColor: theme.background }, bottomStyle]}>
       <Stack.Screen options={{ title: detail.data ? `${detail.data.challenge.title} chat` : 'Chat' }} />
       <FlatList
-        inverted
-        contentInsetAdjustmentBehavior="automatic"
+        ref={listRef}
         data={messages}
+        onContentSizeChange={scrollToNewest}
+        onLayout={scrollToNewest}
         keyExtractor={(m) => m.id}
         keyboardDismissMode="interactive"
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.list}
         renderItem={({ item, index }) => {
-          // The list is newest first, so the message "before" this one is at index + 1.
-          const prev = messages[index + 1];
+          const prev = messages[index - 1];
           const sameAuthorAsPrev = prev?.userId === item.userId;
           return (
             <Bubble
@@ -98,7 +107,7 @@ export default function ChallengeChat() {
           );
         }}
         ListEmptyComponent={
-          <View style={[styles.empty, { transform: [{ scaleY: -1 }] }]}>
+          <View style={styles.empty}>
             <ThemedText type="smallBold">No messages yet</ThemedText>
             <ThemedText type="small" themeColor="textSecondary" style={{ textAlign: 'center' }}>
               Start the trash talk. Only people in this challenge can see it.
@@ -123,8 +132,8 @@ export default function ChallengeChat() {
           disabled={!canSend}
           onPress={send}
           pressedScale={0.9}
-          style={[styles.send, { backgroundColor: theme.tint, opacity: canSend ? 1 : 0.4 }]}>
-          <ThemedText type="smallBold" style={{ color: theme.onTint }}>
+          style={[styles.send, { backgroundColor: canSend ? theme.tint : theme.backgroundSelected }]}>
+          <ThemedText type="smallBold" style={{ color: canSend ? theme.onTint : theme.textSecondary }}>
             Send
           </ThemedText>
         </PressableScale>
