@@ -78,7 +78,10 @@ export interface Repository {
 
   getMe(): Promise<User | null>;
   updateMe(patch: Partial<Pick<User, 'displayName' | 'units' | 'timeZone' | 'avatarUrl'>>): Promise<User>;
+  /** Emails a one-time sign-in code (new emails get an account). */
   signInWithEmail(email: string): Promise<void>;
+  /** Signs in with the code from that email. */
+  verifyEmailCode(email: string, code: string): Promise<void>;
   signOut(): Promise<void>;
 
   listMyChallenges(): Promise<Challenge[]>;

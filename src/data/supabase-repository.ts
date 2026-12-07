@@ -1,5 +1,4 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import * as Linking from 'expo-linking';
 
 import { eligibility, initialWindow } from '@/domain/challenge';
 import type {
@@ -144,10 +143,14 @@ export class SupabaseRepository implements Repository {
   }
 
   async signInWithEmail(email: string) {
-    const { error } = await this.db.auth.signInWithOtp({
-      email,
-      options: { emailRedirectTo: Linking.createURL('/') },
-    });
+    // A typed code rather than a link: links can't open Expo Go reliably on a friend's phone.
+    // The Supabase email templates must show {{ .Token }} (see README, "Supabase setup").
+    const { error } = await this.db.auth.signInWithOtp({ email, options: { shouldCreateUser: true } });
+    if (error) throw new Error(error.message);
+  }
+
+  async verifyEmailCode(email: string, code: string) {
+    const { error } = await this.db.auth.verifyOtp({ email, token: code, type: 'email' });
     if (error) throw new Error(error.message);
   }
 

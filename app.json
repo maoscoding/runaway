@@ -47,6 +47,10 @@
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
+    },
+    "extra": {
+      "supabaseUrl": "https://nzuetwpdkemvqrykdbes.supabase.co",
+      "supabaseKey": "sb_publishable_ZleeDFz0lUPtBumhkojK2w_1kyp5OBw"
     }
   }
 }

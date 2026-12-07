@@ -63,6 +63,30 @@ export function useAppData(): AppData {
   return ctx;
 }
 
+/** Minimum time the pull-to-refresh spinner shows, so a fast (or demo) reload still reads as a refresh. */
+const MIN_REFRESH_MS = 600;
+
+/**
+ * Pull-to-refresh for a screen: reloads every query on screen. Pass the screen's main
+ * query's `loading` so the spinner stays until that data is back.
+ */
+export function usePullToRefresh(loading: boolean) {
+  const { version, invalidate } = useAppData();
+  const [pulledVersion, setPulledVersion] = useState<number | null>(null);
+  const [minElapsed, setMinElapsed] = useState(true);
+
+  const onRefresh = useCallback(() => {
+    setPulledVersion(version + 1);
+    setMinElapsed(false);
+    invalidate();
+    setTimeout(() => setMinElapsed(true), MIN_REFRESH_MS);
+  }, [version, invalidate]);
+
+  // Any later change (not from this pull) bumps the version and ends the spinner.
+  const refreshing = pulledVersion === version && (loading || !minElapsed);
+  return { refreshing, onRefresh };
+}
+
 /** Loads data with the repository and reloads whenever something changes. */
 export function useQuery<T>(load: (repo: Repository) => Promise<T>, deps: (string | number | undefined)[] = []) {
   const { repo, version } = useAppData();

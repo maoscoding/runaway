@@ -8,7 +8,7 @@ import { Spacing } from '@/constants/theme';
 import { FORMAT_INFO, challengeStatus, timeLeftLabel } from '@/domain/challenge';
 import { buildLeaderboard } from '@/domain/scoring';
 import type { Challenge } from '@/domain/types';
-import { useAppData, useQuery } from '@/data';
+import { useAppData, usePullToRefresh, useQuery } from '@/data';
 
 /** Medal colours for the rank badge: gold, silver, bronze. */
 const MEDAL = ['#E6B422', '#C8CDD3', '#CD7F32'];
@@ -17,6 +17,7 @@ const MEDAL = ['#E6B422', '#C8CDD3', '#CD7F32'];
 export default function Challenges() {
   const { me } = useAppData();
   const { data, error, loading } = useQuery((r) => r.listMyChallenges());
+  const refresh = usePullToRefresh(loading);
   // Your place in each started challenge, e.g. "#2/30".
   const ids = (data ?? []).filter((c) => c.startsAt && challengeStatus(c) !== 'scheduled').map((c) => c.id);
   const { data: ranks } = useQuery(
@@ -45,7 +46,7 @@ export default function Challenges() {
   }
 
   return (
-    <Screen>
+    <Screen refresh={refresh}>
       <Button title="New challenge" onPress={() => router.push('/challenge/new')} />
       <ErrorText error={error} />
       {data?.length === 0 ? (

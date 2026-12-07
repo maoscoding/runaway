@@ -217,6 +217,10 @@ export class DemoRepository implements Repository {
     this.signedIn = true;
   }
 
+  async verifyEmailCode() {
+    this.signedIn = true;
+  }
+
   async signOut() {
     this.signedIn = false;
   }

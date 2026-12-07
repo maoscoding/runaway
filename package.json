@@ -46,7 +46,8 @@
     "web": "expo start --web",
     "lint": "expo lint",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "db:setup-sql": "node scripts/build-setup-sql.mjs"
   },
   "private": true
 }

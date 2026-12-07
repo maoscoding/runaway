@@ -1,21 +1,22 @@
 import { RunCard } from '@/components/run-card';
 import { ThemedText } from '@/components/themed-text';
 import { Card, Empty, ErrorText, Loading, Screen } from '@/components/ui';
-import { useAppData, useQuery } from '@/data';
+import { useAppData, usePullToRefresh, useQuery } from '@/data';
 
 /** Home: the feed of runs across all your challenges. */
 export default function Feed() {
   const { me, repo, invalidate } = useAppData();
   const { data, error, loading } = useQuery((r) => r.listFeed());
+  const refresh = usePullToRefresh(loading);
 
   if (loading && !data) return <Loading />;
 
   return (
-    <Screen>
+    <Screen refresh={refresh}>
       {repo.kind === 'demo' ? (
         <Card>
           <ThemedText type="small" themeColor="textSecondary">
-            Demo mode: sample friends, nothing is saved. Add Supabase keys to .env to use real accounts.
+            Demo mode: sample friends, nothing is saved. Add the Supabase key to app.json to use real accounts.
           </ThemedText>
         </Card>
       ) : null}
