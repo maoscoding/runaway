@@ -1,6 +1,7 @@
 import { Link, router } from 'expo-router';
-import { Pressable, View } from 'react-native';
+import { View } from 'react-native';
 
+import { PressableScale } from '@/components/pressable-scale';
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Empty, ErrorText, Loading, Screen, SectionTitle } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
@@ -34,7 +35,7 @@ export default function Challenges() {
             <SectionTitle>{key}</SectionTitle>
             {groups[key].map((c) => (
               <Link key={c.id} href={{ pathname: '/challenge/[id]', params: { id: c.id } }} asChild>
-                <Pressable>
+                <PressableScale>
                   <Card>
                     <ThemedText type="smallBold" style={{ fontSize: 17 }}>
                       {c.title}
@@ -44,7 +45,7 @@ export default function Challenges() {
                     </ThemedText>
                     {c.stakesText ? <ThemedText type="small">Stakes: {c.stakesText}</ThemedText> : null}
                   </Card>
-                </Pressable>
+                </PressableScale>
               </Link>
             ))}
           </View>

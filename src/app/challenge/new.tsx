@@ -1,7 +1,8 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, Switch, View } from 'react-native';
+import { Switch, View } from 'react-native';
 
+import { PressableScale } from '@/components/pressable-scale';
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Chips, ErrorText, Field, Screen, SectionTitle } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
@@ -93,14 +94,14 @@ export default function NewChallenge() {
     <Screen>
       <SectionTitle>Format</SectionTitle>
       {FORMATS.map((f) => (
-        <Pressable key={f} onPress={() => setFormat(f)}>
+        <PressableScale key={f} onPress={() => setFormat(f)}>
           <Card style={format === f ? { borderWidth: 2, borderColor: theme.tint } : undefined}>
             <ThemedText type="smallBold">{FORMAT_INFO[f].name}</ThemedText>
             <ThemedText type="small" themeColor="textSecondary">
               {FORMAT_INFO[f].blurb}
             </ThemedText>
           </Card>
-        </Pressable>
+        </PressableScale>
       ))}
 
       <SectionTitle>Rules</SectionTitle>

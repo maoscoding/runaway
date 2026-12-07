@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
 import {
   ActivityIndicator,
-  Pressable,
   ScrollView,
   StyleSheet,
   TextInput,
@@ -15,6 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
+import { PressableScale } from './pressable-scale';
 import { ThemedText } from './themed-text';
 
 export function Screen({ children, scroll = true }: { children: ReactNode; scroll?: boolean }) {
@@ -63,11 +63,11 @@ export function Button({
   const bg = variant === 'primary' ? theme.tint : variant === 'danger' ? theme.danger : theme.backgroundSelected;
   const fg = variant === 'secondary' ? theme.text : theme.onTint;
   return (
-    <Pressable
+    <PressableScale
       accessibilityRole="button"
       disabled={disabled || loading}
       onPress={onPress}
-      style={({ pressed }) => [styles.button, { backgroundColor: bg, opacity: disabled ? 0.5 : pressed ? 0.8 : 1 }]}>
+      style={[styles.button, { backgroundColor: bg, opacity: disabled ? 0.5 : 1 }]}>
       {loading ? (
         <ActivityIndicator color={fg} />
       ) : (
@@ -75,7 +75,7 @@ export function Button({
           {title}
         </ThemedText>
       )}
-    </Pressable>
+    </PressableScale>
   );
 }
 
@@ -119,8 +119,9 @@ export function Chips<T extends string>({
       {options.map((o) => {
         const on = selected.includes(o.value);
         return (
-          <Pressable
+          <PressableScale
             key={o.value}
+            pressedScale={0.9}
             accessibilityRole="button"
             accessibilityState={{ selected: on }}
             onPress={() => onChange(o.value)}
@@ -128,7 +129,7 @@ export function Chips<T extends string>({
             <ThemedText type="small" style={{ color: on ? theme.onTint : theme.text }}>
               {o.label}
             </ThemedText>
-          </Pressable>
+          </PressableScale>
         );
       })}
     </View>

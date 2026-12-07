@@ -2,8 +2,9 @@ import * as ImagePicker from 'expo-image-picker';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { View } from 'react-native';
 
+import { PressableScale } from '@/components/pressable-scale';
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Chips, ErrorText, Field, Screen, SectionTitle } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
@@ -173,9 +174,9 @@ export default function LogRun() {
         />
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two }}>
           {photos.map((uri) => (
-            <Pressable key={uri} onLongPress={() => setPhotos((p) => p.filter((x) => x !== uri))}>
+            <PressableScale key={uri} onLongPress={() => setPhotos((p) => p.filter((x) => x !== uri))}>
               <Image source={{ uri }} style={{ width: 64, height: 64, borderRadius: 8 }} />
-            </Pressable>
+            </PressableScale>
           ))}
         </View>
         {photos.length < MAX_PHOTOS ? (

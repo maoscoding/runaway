@@ -3,6 +3,7 @@ import { Tabs } from 'expo-router/js-tabs';
 import { SymbolView, type SymbolViewProps } from 'expo-symbols';
 import type { ColorValue } from 'react-native';
 
+import { PressableScale } from '@/components/pressable-scale';
 import { useTheme } from '@/hooks/use-theme';
 
 type IconName = SymbolViewProps['name'];
@@ -18,7 +19,23 @@ function icon(name: IconName) {
 export default function TabLayout() {
   const theme = useTheme();
   return (
-    <Tabs screenOptions={{ tabBarActiveTintColor: theme.tint }}>
+    <Tabs
+      screenOptions={{
+        tabBarActiveTintColor: theme.tint,
+        tabBarButton: ({ children, style, onPress, onLongPress, accessibilityState, accessibilityLabel, testID }) => (
+          <PressableScale
+            pressedScale={0.85}
+            style={style}
+            onPress={onPress}
+            onLongPress={onLongPress}
+            accessibilityRole="tab"
+            accessibilityState={accessibilityState}
+            accessibilityLabel={accessibilityLabel}
+            testID={testID}>
+            {children}
+          </PressableScale>
+        ),
+      }}>
       <Tabs.Screen
         name="index"
         options={{
@@ -33,13 +50,15 @@ export default function TabLayout() {
           title: 'Challenges',
           tabBarIcon: icon({ ios: 'trophy.fill', android: 'trophy', web: 'trophy' }),
           headerRight: () => (
-            <SymbolView
-              name={{ ios: 'plus', android: 'add', web: 'add' }}
-              size={24}
-              tintColor={theme.tint}
+            <PressableScale
+              pressedScale={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="New challenge"
+              hitSlop={8}
               style={{ marginRight: 16 }}
-              onTouchEnd={() => router.push('/challenge/new')}
-            />
+              onPress={() => router.push('/challenge/new')}>
+              <SymbolView name={{ ios: 'plus', android: 'add', web: 'add' }} size={24} tintColor={theme.tint} />
+            </PressableScale>
           ),
         }}
       />
