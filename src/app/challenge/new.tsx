@@ -3,83 +3,121 @@ import { useState } from 'react';
 import { Switch, View } from 'react-native';
 
 import { PressableScale } from '@/components/pressable-scale';
+import { StartTimePicker } from '@/components/start-time-picker';
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Chips, ErrorText, Field, Screen, SectionTitle } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
-import { ACTIVITY_LABELS, FORMAT_INFO, WINDOW_PRESETS, defaultRules } from '@/domain/challenge';
-import type { ActivityType, ChallengeFormat } from '@/domain/types';
+import {
+  ACTIVITY_LABELS,
+  DURATION_OPTIONS,
+  FORMAT_INFO,
+  MAX_CUSTOM_DAYS,
+  RACE_CUTOFF_OPTIONS,
+  defaultRules,
+} from '@/domain/challenge';
+import type { ActivityType, ChallengeDuration, ChallengeFormat, StartMode } from '@/domain/types';
 import { formatDistance, parseDistance, unitLabel } from '@/domain/units';
 import { useAppData } from '@/data';
 import { useTheme } from '@/hooks/use-theme';
 
-const DAY = 24 * 3600 * 1000;
 const FORMATS = Object.keys(FORMAT_INFO) as ChallengeFormat[];
 const ACTIVITY_OPTIONS = (Object.keys(ACTIVITY_LABELS) as ActivityType[]).map((value) => ({
   value,
   label: ACTIVITY_LABELS[value],
 }));
-const WINDOW_OPTIONS = [
-  ...WINDOW_PRESETS.map((p) => ({ value: p.key, label: p.label })),
+const CUTOFF_CHIPS = [
+  ...RACE_CUTOFF_OPTIONS.map((o) => ({ value: o.key, label: o.label })),
   { value: 'custom', label: 'Custom' },
-] as const;
+];
+const DURATION_CHIPS = DURATION_OPTIONS.map((o) => ({ value: o.key, label: o.label }));
+const START_CHIPS: { value: StartMode; label: string }[] = [
+  { value: 'now', label: 'Start now' },
+  { value: 'manual', label: 'Start later' },
+  { value: 'scheduled', label: 'Pick a time' },
+];
+const START_HINTS: Record<StartMode, string> = {
+  now: 'The challenge starts as soon as you create it.',
+  manual: 'Invite people first, then press Start on the challenge when everyone is in.',
+  scheduled: 'The challenge starts on its own at this time.',
+};
 
-/** Create a challenge: format, rules, details. Defaults make "most distance this week" three taps. */
+/** Tomorrow at 07:00 local time: a sensible first suggestion for "Pick a time". */
+function defaultScheduledStart(): Date {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  d.setHours(7, 0, 0, 0);
+  return d;
+}
+
+/** Create a challenge: details, format, duration, start, rules. */
 export default function NewChallenge() {
   const { me, repo, invalidate } = useAppData();
   const theme = useTheme();
   const units = me?.units ?? 'km';
 
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
   const [format, setFormat] = useState<ChallengeFormat>('most_distance');
-  const [windowKey, setWindowKey] = useState<string>('7d');
-  const [customDays, setCustomDays] = useState('10');
   const [target, setTarget] = useState('100');
-  const [dayMin, setDayMin] = useState('2');
+  const [cutoffKey, setCutoffKey] = useState('none');
+  const [customDays, setCustomDays] = useState('21');
+  const [durationKey, setDurationKey] = useState('7d');
+  const [startMode, setStartMode] = useState<StartMode>('now');
+  const [scheduledAt, setScheduledAt] = useState(defaultScheduledStart);
   const [minRun, setMinRun] = useState('1');
   const [activities, setActivities] = useState<ActivityType[]>(defaultRules('most_distance').activityTypes);
-  const [allowManual, setAllowManual] = useState(true);
-  const [title, setTitle] = useState('');
-  const [stakes, setStakes] = useState('');
+  const [requireStravaLink, setRequireStravaLink] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const days =
-    windowKey === 'custom' ? Number(customDays) : (WINDOW_PRESETS.find((p) => p.key === windowKey)?.days ?? 7);
+  const isRace = format === 'race_to';
 
   const toggleActivity = (a: ActivityType) =>
     setActivities((list) => (list.includes(a) ? list.filter((x) => x !== a) : [...list, a]));
 
+  /** The chosen duration, or an error message. null means no time limit. */
+  const pickDuration = (): ChallengeDuration | null | string => {
+    if (!isRace) return DURATION_OPTIONS.find((o) => o.key === durationKey)?.duration ?? DURATION_OPTIONS[0].duration;
+    if (cutoffKey !== 'custom') return RACE_CUTOFF_OPTIONS.find((o) => o.key === cutoffKey)?.duration ?? null;
+    const days = Number(customDays);
+    if (!Number.isInteger(days) || days < 1 || days > MAX_CUSTOM_DAYS) {
+      return `Pick a cutoff between 1 and ${MAX_CUSTOM_DAYS} days.`;
+    }
+    return { unit: 'days', count: days };
+  };
+
   const submit = async () => {
     const targetM = parseDistance(target, units);
     const minDistanceM = parseDistance(minRun, units) ?? 0;
-    const streakDayMinM = parseDistance(dayMin, units);
-    if (!Number.isInteger(days) || days < 1 || days > 90) return setError('Pick a window between 1 and 90 days.');
-    if (format === 'race_to' && !targetM) return setError('Set a target distance.');
-    if (format === 'streak' && !streakDayMinM) return setError('Set the distance a day needs to count.');
+    const duration = pickDuration();
+    if (typeof duration === 'string') return setError(duration);
+    if (isRace && !targetM) return setError('Set the distance to race to.');
     if (activities.length === 0) return setError('Pick at least one activity type.');
+    if (startMode === 'scheduled' && scheduledAt.getTime() <= Date.now()) {
+      return setError('Pick a start time in the future.');
+    }
 
-    const now = Date.now();
-    const autoTitle =
-      format === 'race_to'
-        ? `Race to ${formatDistance(targetM ?? 0, units, 0)}`
-        : `${FORMAT_INFO[format].name}: ${days} days`;
+    const autoTitle = isRace
+      ? `Race to ${formatDistance(targetM ?? 0, units, 0)}`
+      : `${FORMAT_INFO[format].name}: ${duration?.count ?? ''} days`;
     setBusy(true);
     setError(null);
     try {
       const challenge = await repo.createChallenge({
         title: title.trim() || autoTitle,
+        description: description.trim() || undefined,
         format,
         rules: {
           ...defaultRules(format),
-          targetM: format === 'race_to' ? targetM! : undefined,
-          streakDayMinM: format === 'streak' ? streakDayMinM! : undefined,
+          targetM: isRace ? targetM! : undefined,
           minDistanceM,
           activityTypes: activities,
-          allowManual,
+          requireStravaLink,
         },
-        startsAt: new Date(now).toISOString(),
-        endsAt: new Date(now + days * DAY).toISOString(),
+        duration,
+        startMode,
+        startsAt: startMode === 'scheduled' ? scheduledAt.toISOString() : undefined,
         timeZone: me?.timeZone ?? 'UTC',
-        stakesText: stakes.trim() || undefined,
       });
       invalidate();
       router.replace({ pathname: '/challenge/[id]', params: { id: challenge.id } });
@@ -92,9 +130,33 @@ export default function NewChallenge() {
 
   return (
     <Screen>
+      <SectionTitle>Details</SectionTitle>
+      <Card>
+        <Field
+          label="Name"
+          value={title}
+          onChangeText={setTitle}
+          placeholder="Tuesday Club showdown"
+          maxLength={80}
+          hint="Leave blank and we'll name it for you."
+        />
+        <Field
+          label="Description (optional)"
+          value={description}
+          onChangeText={setDescription}
+          placeholder="What's it for? Any house rules?"
+          maxLength={500}
+          multiline
+        />
+      </Card>
+
       <SectionTitle>Format</SectionTitle>
       {FORMATS.map((f) => (
-        <PressableScale key={f} onPress={() => setFormat(f)}>
+        <PressableScale
+          key={f}
+          accessibilityRole="button"
+          accessibilityState={{ selected: format === f }}
+          onPress={() => setFormat(f)}>
           <Card style={format === f ? { borderWidth: 2, borderColor: theme.tint } : undefined}>
             <ThemedText type="smallBold">{FORMAT_INFO[f].name}</ThemedText>
             <ThemedText type="small" themeColor="textSecondary">
@@ -103,32 +165,55 @@ export default function NewChallenge() {
           </Card>
         </PressableScale>
       ))}
-
-      <SectionTitle>Rules</SectionTitle>
-      <Card>
-        <ThemedText type="smallBold">How long</ThemedText>
-        <Chips options={WINDOW_OPTIONS} value={windowKey} onChange={setWindowKey} />
-        {windowKey === 'custom' ? (
-          <Field label="Days" value={customDays} onChangeText={setCustomDays} keyboardType="number-pad" />
-        ) : null}
-        {format === 'race_to' ? (
+      {isRace ? (
+        <Card>
           <Field
-            label={`Target (${unitLabel(units)})`}
+            label={`Distance to race to (${unitLabel(units)})`}
             value={target}
             onChangeText={setTarget}
             keyboardType="decimal-pad"
           />
+        </Card>
+      ) : null}
+
+      <SectionTitle>Duration</SectionTitle>
+      <Card>
+        {isRace ? (
+          <>
+            <ThemedText type="smallBold">Cutoff</ThemedText>
+            <Chips options={CUTOFF_CHIPS} value={cutoffKey} onChange={setCutoffKey} />
+            {cutoffKey === 'custom' ? (
+              <Field label="Days" value={customDays} onChangeText={setCustomDays} keyboardType="number-pad" />
+            ) : null}
+            <ThemedText type="small" themeColor="textSecondary">
+              {cutoffKey === 'none'
+                ? 'Runs until someone reaches the distance.'
+                : 'If nobody reaches the distance by the cutoff, most distance wins.'}
+            </ThemedText>
+          </>
+        ) : (
+          <>
+            <ThemedText type="smallBold">Duration</ThemedText>
+            <Chips options={DURATION_CHIPS} value={durationKey} onChange={setDurationKey} />
+          </>
+        )}
+      </Card>
+
+      <SectionTitle>Start</SectionTitle>
+      <Card>
+        <Chips options={START_CHIPS} value={startMode} onChange={setStartMode} />
+        <ThemedText type="small" themeColor="textSecondary">
+          {START_HINTS[startMode]}
+        </ThemedText>
+        {startMode === 'scheduled' ? (
+          <StartTimePicker value={scheduledAt} onChange={setScheduledAt} minimumDate={new Date()} />
         ) : null}
-        {format === 'streak' ? (
-          <Field
-            label={`A day counts with a run of at least (${unitLabel(units)})`}
-            value={dayMin}
-            onChangeText={setDayMin}
-            keyboardType="decimal-pad"
-          />
-        ) : null}
+      </Card>
+
+      <SectionTitle>Rules</SectionTitle>
+      <Card>
         <Field
-          label={`Minimum run (${unitLabel(units)})`}
+          label={`Minimum run distance (${unitLabel(units)})`}
           value={minRun}
           onChangeText={setMinRun}
           keyboardType="decimal-pad"
@@ -138,35 +223,22 @@ export default function NewChallenge() {
         <Chips options={ACTIVITY_OPTIONS} value={activities} onChange={toggleActivity} />
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
           <View style={{ flex: 1, paddingRight: Spacing.two }}>
-            <ThemedText type="smallBold">Allow manually logged runs</ThemedText>
+            <ThemedText type="smallBold">Require Strava link</ThemedText>
             <ThemedText type="small" themeColor="textSecondary">
-              Runs on trust, with optional link or photo as proof. Turn off for strict groups.
+              A run only counts with a Strava activity link attached. The app checks that it&apos;s a Strava link; you
+              and your friends check the activities yourselves.
             </ThemedText>
           </View>
-          <Switch value={allowManual} onValueChange={setAllowManual} />
+          <Switch value={requireStravaLink} onValueChange={setRequireStravaLink} />
         </View>
       </Card>
 
-      <SectionTitle>Details</SectionTitle>
-      <Card>
-        <Field
-          label="Name (optional)"
-          value={title}
-          onChangeText={setTitle}
-          placeholder="Tuesday Club showdown"
-          maxLength={80}
-        />
-        <Field
-          label="Stakes (optional)"
-          value={stakes}
-          onChangeText={setStakes}
-          placeholder="Loser buys coffee"
-          maxLength={140}
-        />
-      </Card>
-
       <ErrorText error={error} />
-      <Button title="Create and invite" onPress={submit} loading={busy} />
+      <Button
+        title={startMode === 'now' ? 'Create, start and invite' : 'Create and invite'}
+        onPress={submit}
+        loading={busy}
+      />
     </Screen>
   );
 }

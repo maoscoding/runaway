@@ -1,11 +1,19 @@
 import * as Linking from 'expo-linking';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
+import { useState } from 'react';
 import { Share, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Avatar, Button, Card, ErrorText, Loading, ProgressBar, Screen, SectionTitle } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
-import { FORMAT_INFO, challengeStatus, formatEndsAt, timeLeftLabel } from '@/domain/challenge';
+import {
+  FORMAT_INFO,
+  challengeStatus,
+  durationLabel,
+  formatChallengeTime,
+  formatEndsAt,
+  timeLeftLabel,
+} from '@/domain/challenge';
 import { buildLeaderboard } from '@/domain/scoring';
 import type { Standing, Units } from '@/domain/types';
 import { formatDistance } from '@/domain/units';
@@ -18,6 +26,8 @@ export default function ChallengeScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { me, repo, invalidate } = useAppData();
   const { data, error, loading } = useQuery((r) => r.getChallenge(id), [id]);
+  const [starting, setStarting] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   if (loading && !data) return <Loading />;
   if (!data)
@@ -33,6 +43,22 @@ export default function ChallengeScreen() {
   const board = buildLeaderboard(challenge, participants, runs, entries);
   const nameOf = (uid: string) => (uid === me?.id ? 'You' : (users.find((u) => u.id === uid)?.displayName ?? 'Runner'));
   const finished = status === 'provisional' || status === 'final';
+  const isCreator = challenge.creatorId === me?.id;
+  const isMember = participants.some((p) => p.userId === me?.id && p.status === 'active');
+  const endsLabel = formatEndsAt(challenge);
+
+  const start = async () => {
+    setStarting(true);
+    setActionError(null);
+    try {
+      await repo.startChallenge(challenge.id);
+      invalidate();
+    } catch (e) {
+      setActionError((e as Error).message);
+    } finally {
+      setStarting(false);
+    }
+  };
 
   const invite = async () => {
     if (!inviteCode) return;
@@ -61,10 +87,22 @@ export default function ChallengeScreen() {
           {' · '}
           {timeLeftLabel(challenge)}
         </ThemedText>
+        {challenge.description ? <ThemedText type="small">{challenge.description}</ThemedText> : null}
         <ThemedText type="small" themeColor="textSecondary">
-          Ends {formatEndsAt(challenge)}
+          {status === 'not_started'
+            ? `${durationLabel(challenge.duration)} once it starts. ${
+                isCreator ? 'Press Start when everyone is in.' : `Waiting for ${nameOf(challenge.creatorId)} to start it.`
+              }`
+            : status === 'scheduled'
+              ? `Starts ${formatChallengeTime(challenge, challenge.startsAt!)}${endsLabel ? ` · ends ${endsLabel}` : ''}`
+              : endsLabel
+                ? `Ends ${endsLabel}`
+                : 'No time limit: first to the distance wins.'}
         </ThemedText>
-        {challenge.stakesText ? <ThemedText type="small">Stakes: {challenge.stakesText}</ThemedText> : null}
+        <ThemedText type="small" themeColor="textSecondary">
+          Runs of {formatDistance(challenge.rules.minDistanceM, units, 1)} or more count
+          {challenge.rules.requireStravaLink ? ', with a Strava activity link attached.' : '.'}
+        </ThemedText>
         {status === 'provisional' ? (
           <ThemedText type="small" themeColor="textSecondary">
             Late runs can still sync for 24 hours, so this result is provisional.
@@ -72,7 +110,12 @@ export default function ChallengeScreen() {
         ) : null}
       </Card>
 
-      <SectionTitle>{finished ? 'Results' : 'Leaderboard'}</SectionTitle>
+      {status === 'not_started' && isCreator ? (
+        <Button title="Start challenge" onPress={start} loading={starting} />
+      ) : null}
+      <ErrorText error={actionError} />
+
+      <SectionTitle>{finished ? 'Results' : status === 'live' ? 'Leaderboard' : 'Who’s in'}</SectionTitle>
       <Card style={{ gap: Spacing.three }}>
         {board.map((s) => (
           <StandingRow
@@ -83,10 +126,18 @@ export default function ChallengeScreen() {
             format={challenge.format}
             targetM={challenge.rules.targetM}
             finished={finished}
+            showRank={status !== 'not_started' && status !== 'scheduled'}
           />
         ))}
       </Card>
 
+      {isMember || isCreator ? (
+        <Button
+          title="Group chat"
+          variant="secondary"
+          onPress={() => router.push({ pathname: '/challenge/chat/[id]', params: { id: challenge.id } })}
+        />
+      ) : null}
       {!finished && inviteCode ? <Button title="Invite friends" variant="secondary" onPress={invite} /> : null}
       {finished ? <Button title="Rematch" onPress={rematch} /> : null}
       {!finished ? <Button title="Log a run" onPress={() => router.push('/log')} /> : null}
@@ -101,6 +152,7 @@ function StandingRow({
   format,
   targetM,
   finished,
+  showRank,
 }: {
   standing: Standing;
   name: string;
@@ -108,12 +160,13 @@ function StandingRow({
   format: string;
   targetM?: number;
   finished: boolean;
+  showRank: boolean;
 }) {
   const score =
-    format === 'streak' ? `${s.value} ${s.value === 1 ? 'day' : 'days'}` : formatDistance(s.value, units, 1);
+    format === 'most_activities' ? `${s.value} ${s.value === 1 ? 'run' : 'runs'}` : formatDistance(s.value, units, 1);
   const gap =
     s.gapToAbove && s.rank > 1
-      ? format === 'streak'
+      ? format === 'most_activities'
         ? `${s.gapToAbove} behind`
         : `${formatDistance(s.gapToAbove, units, 1)} behind`
       : undefined;
@@ -121,7 +174,7 @@ function StandingRow({
     <View style={{ gap: Spacing.one }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.two }}>
         <ThemedText type="smallBold" style={{ width: 28 }}>
-          {finished && s.rank <= 3 ? PODIUM[s.rank - 1] : `${s.rank}.`}
+          {!showRank ? '' : finished && s.rank <= 3 ? PODIUM[s.rank - 1] : `${s.rank}.`}
         </ThemedText>
         <Avatar name={name} size={28} />
         <ThemedText style={{ flex: 1 }}>{name}</ThemedText>

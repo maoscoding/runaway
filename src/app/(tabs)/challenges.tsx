@@ -17,7 +17,7 @@ export default function Challenges() {
   const groups: Record<'Active' | 'Upcoming' | 'Finished', Challenge[]> = { Active: [], Upcoming: [], Finished: [] };
   for (const c of data ?? []) {
     const s = challengeStatus(c);
-    if (s === 'scheduled') groups.Upcoming.push(c);
+    if (s === 'scheduled' || s === 'not_started') groups.Upcoming.push(c);
     else if (s === 'final') groups.Finished.push(c);
     else groups.Active.push(c);
   }
@@ -43,7 +43,6 @@ export default function Challenges() {
                     <ThemedText type="small" themeColor="textSecondary">
                       {FORMAT_INFO[c.format].name} · {timeLeftLabel(c)}
                     </ThemedText>
-                    {c.stakesText ? <ThemedText type="small">Stakes: {c.stakesText}</ThemedText> : null}
                   </Card>
                 </PressableScale>
               </Link>

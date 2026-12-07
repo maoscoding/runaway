@@ -1,5 +1,14 @@
-import { GRACE_PERIOD_MS, defaultRules, eligibility, rematchWindow } from '@/domain/challenge';
-import type { Challenge, ChallengeEntry, Comment, Participant, Reaction, Run, User } from '@/domain/types';
+import { defaultRules, eligibility, initialWindow, rematchWindow, windowFor } from '@/domain/challenge';
+import type {
+  Challenge,
+  ChallengeEntry,
+  ChatMessage,
+  Comment,
+  Participant,
+  Reaction,
+  Run,
+  User,
+} from '@/domain/types';
 import { DEFAULT_UNITS } from '@/domain/units';
 
 import { buildManualRun } from './build-run';
@@ -24,6 +33,8 @@ export class DemoRepository implements Repository {
   private reactions: Reaction[] = [];
   private comments: Comment[] = [];
   private invites = new Map<string, string>();
+  private messages: ChatMessage[] = [];
+  private messageListeners = new Map<string, Set<(m: ChatMessage) => void>>();
   private seq = 0;
 
   constructor(now: Date = new Date()) {
@@ -48,28 +59,64 @@ export class DemoRepository implements Repository {
     const weekly = this.addChallenge(
       {
         title: 'Most distance this week',
+        description: 'Winner picks the next route.',
         format: 'most_distance',
         rules: defaultRules('most_distance'),
-        startsAt: weekStart,
-        endsAt: new Date(t + 4 * DAY).toISOString(),
+        duration: { unit: 'days', count: 7 },
+        startMode: 'scheduled',
         timeZone: tz,
-        stakesText: 'Loser buys coffee',
       },
       'sam',
       weekStart,
+      windowFor(weekStart, { unit: 'days', count: 7 }),
     );
     const race = this.addChallenge(
       {
         title: 'Race to 50 km',
         format: 'race_to',
         rules: { ...defaultRules('race_to'), targetM: 50_000 },
-        startsAt: weekStart,
-        endsAt: new Date(t + 11 * DAY).toISOString(),
+        duration: null,
+        startMode: 'scheduled',
         timeZone: tz,
       },
       'me',
       weekStart,
+      windowFor(weekStart, null),
     );
+    // Created with "Start later", so you can try the Start button in demo mode.
+    const later = this.addChallenge(
+      {
+        title: 'Most runs in January',
+        description: 'Start it when everyone has joined.',
+        format: 'most_activities',
+        rules: { ...defaultRules('most_activities'), requireStravaLink: true },
+        duration: { unit: 'days', count: 30 },
+        startMode: 'manual',
+        timeZone: tz,
+      },
+      'me',
+      now.toISOString(),
+      {},
+    );
+    for (const uid of ['me', 'priya', 'tom']) {
+      this.participants.push({ challengeId: later.id, userId: uid, joinedAt: now.toISOString(), status: 'active' });
+    }
+
+    const chat: [string, number, string][] = [
+      ['sam', 2.8, 'Right, who is actually running this week? 👀'],
+      ['priya', 2.7, 'Me. parkrun Saturday, watch out'],
+      ['tom', 1.4, 'Hills nearly killed me today'],
+      ['sam', 0.8, '10k done. Your move'],
+    ];
+    for (const [userId, daysAgo, body] of chat) {
+      this.messages.push({
+        id: this.id('msg'),
+        challengeId: weekly.id,
+        userId,
+        body,
+        createdAt: new Date(t - daysAgo * DAY).toISOString(),
+      });
+    }
 
     for (const uid of ['me', 'sam', 'priya', 'tom']) {
       this.participants.push({ challengeId: weekly.id, userId: uid, joinedAt: weekStart, status: 'active' });
@@ -119,24 +166,32 @@ export class DemoRepository implements Repository {
     });
   }
 
-  private addChallenge(input: NewChallengeInput, creatorId: string, createdAt: string): Challenge {
+  private addChallenge(
+    input: NewChallengeInput,
+    creatorId: string,
+    createdAt: string,
+    window: { startsAt?: string; endsAt?: string; graceEndsAt?: string },
+  ): Challenge {
     const challenge: Challenge = {
       id: this.id('ch'),
       creatorId,
       title: input.title,
+      description: input.description,
       format: input.format,
       rules: input.rules,
-      startsAt: input.startsAt,
-      endsAt: input.endsAt,
-      graceEndsAt: new Date(Date.parse(input.endsAt) + GRACE_PERIOD_MS).toISOString(),
+      duration: input.duration,
+      ...window,
       timeZone: input.timeZone,
-      stakesText: input.stakesText,
       visibility: 'private',
       createdAt,
     };
     this.challenges.push(challenge);
     this.invites.set(Math.random().toString(36).slice(2, 10), challenge.id);
     return challenge;
+  }
+
+  private isMember(challengeId: string, userId = this.meId) {
+    return this.participants.some((p) => p.challengeId === challengeId && p.userId === userId && p.status === 'active');
   }
 
   private user(id: string): User {
@@ -168,7 +223,7 @@ export class DemoRepository implements Repository {
 
   async listMyChallenges() {
     const mine = new Set(this.participants.filter((p) => p.userId === this.meId).map((p) => p.challengeId));
-    return this.challenges.filter((c) => mine.has(c.id)).sort((a, b) => b.startsAt.localeCompare(a.startsAt));
+    return this.challenges.filter((c) => mine.has(c.id)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
   async getChallenge(id: string): Promise<ChallengeDetail> {
@@ -190,13 +245,26 @@ export class DemoRepository implements Repository {
   }
 
   async createChallenge(input: NewChallengeInput) {
-    const challenge = this.addChallenge(input, this.meId, new Date().toISOString());
+    const now = new Date();
+    const window = initialWindow(input.startMode, input.duration, now, input.startsAt);
+    const challenge = this.addChallenge(input, this.meId, now.toISOString(), window);
     this.participants.push({
       challengeId: challenge.id,
       userId: this.meId,
-      joinedAt: input.startsAt,
+      joinedAt: now.toISOString(),
       status: 'active',
     });
+    return challenge;
+  }
+
+  async startChallenge(challengeId: string) {
+    const challenge = this.require(
+      this.challenges.find((c) => c.id === challengeId),
+      'Challenge',
+    );
+    if (challenge.creatorId !== this.meId) throw new Error('Only the person who made the challenge can start it.');
+    if (challenge.startsAt) throw new Error('This challenge has already started.');
+    Object.assign(challenge, windowFor(new Date().toISOString(), challenge.duration));
     return challenge;
   }
 
@@ -206,7 +274,12 @@ export class DemoRepository implements Repository {
       'Challenge',
     );
     const window = rematchWindow(old);
-    const challenge = this.addChallenge({ ...old, ...window }, this.meId, new Date().toISOString());
+    const challenge = this.addChallenge(
+      { ...old, startMode: 'now' },
+      this.meId,
+      new Date().toISOString(),
+      window,
+    );
     challenge.rematchOf = old.id;
     for (const p of this.participants.filter((p) => p.challengeId === old.id && p.status === 'active')) {
       this.participants.push({
@@ -298,5 +371,37 @@ export class DemoRepository implements Repository {
 
   async comment(runId: string, body: string) {
     this.comments.push({ id: this.id('cm'), runId, userId: this.meId, body, createdAt: new Date().toISOString() });
+  }
+
+  async listMessages(challengeId: string) {
+    if (!this.isMember(challengeId)) throw new Error('Only people in this challenge can see its chat.');
+    return this.messages
+      .filter((m) => m.challengeId === challengeId)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  async sendMessage(challengeId: string, body: string) {
+    if (!this.isMember(challengeId)) throw new Error('Only people in this challenge can post in its chat.');
+    const text = body.trim();
+    if (!text) throw new Error('Write a message first.');
+    const message: ChatMessage = {
+      id: this.id('msg'),
+      challengeId,
+      userId: this.meId,
+      body: text.slice(0, 1000),
+      createdAt: new Date().toISOString(),
+    };
+    this.messages.push(message);
+    this.messageListeners.get(challengeId)?.forEach((fn) => fn(message));
+    return message;
+  }
+
+  subscribeToMessages(challengeId: string, onMessage: (message: ChatMessage) => void) {
+    const set = this.messageListeners.get(challengeId) ?? new Set();
+    set.add(onMessage);
+    this.messageListeners.set(challengeId, set);
+    return () => {
+      set.delete(onMessage);
+    };
   }
 }

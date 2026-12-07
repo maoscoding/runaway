@@ -8,12 +8,12 @@ import { PressableScale } from '@/components/pressable-scale';
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Chips, ErrorText, Field, Screen, SectionTitle } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
-import { ACTIVITY_LABELS } from '@/domain/challenge';
-import { isProofLink, normaliseLink } from '@/domain/links';
+import { ACTIVITY_LABELS, challengeStatus } from '@/domain/challenge';
+import { isProofLink, isStravaActivityLink, normaliseLink } from '@/domain/links';
 import { flagsFor } from '@/domain/trust';
 import type { ActivityType, Mood } from '@/domain/types';
 import { formatPace, parseDistance, parseDuration, unitLabel } from '@/domain/units';
-import { useAppData } from '@/data';
+import { useAppData, useQuery } from '@/data';
 
 const MAX_PHOTOS = 6;
 const DAY = 24 * 3600 * 1000;
@@ -54,6 +54,15 @@ export default function LogRun() {
   const distanceM = parseDistance(distance, units);
   const durationS = parseDuration(duration);
   const linkUrl = link.trim() ? normaliseLink(link) : null;
+  const { data: challenges } = useQuery((r) => r.listMyChallenges());
+  // Challenges that only count runs with a Strava activity link.
+  const needStrava = (challenges ?? []).filter(
+    (c) => c.rules.requireStravaLink && ['live', 'provisional'].includes(challengeStatus(c)),
+  );
+  const stravaWarning =
+    needStrava.length && !(linkUrl && isStravaActivityLink(linkUrl))
+      ? `${needStrava.map((c) => `"${c.title}"`).join(', ')} only counts runs with a Strava activity link.`
+      : null;
   // The pace check doesn't depend on when the run happened.
   const flags = distanceM && durationS ? flagsFor({ distanceM, durationS, startTime: new Date(0).toISOString() }) : [];
 
@@ -172,6 +181,11 @@ export default function LogRun() {
               : 'Paste a Strava, Garmin or parkrun link as proof (optional).'
           }
         />
+        {stravaWarning ? (
+          <ThemedText type="small" themeColor="danger">
+            {stravaWarning}
+          </ThemedText>
+        ) : null}
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two }}>
           {photos.map((uri) => (
             <PressableScale key={uri} onLongPress={() => setPhotos((p) => p.filter((x) => x !== uri))}>
