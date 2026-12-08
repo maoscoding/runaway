@@ -1,5 +1,5 @@
 import { canStartNow, defaultRules, eligibility, initialWindow, rematchWindow, windowFor } from '@/domain/challenge';
-import { duelInviteState, duelState, isDuelOpen } from '@/domain/duel';
+import { duelInviteState, duelState, isDeadDuel, isDuelOpen } from '@/domain/duel';
 import type {
   Challenge,
   ChallengeEntry,
@@ -133,6 +133,7 @@ export class DemoRepository implements Repository {
         userId,
         body,
         createdAt: new Date(t - daysAgo * DAY).toISOString(),
+        likedBy: [],
       });
     }
 
@@ -252,6 +253,7 @@ export class DemoRepository implements Repository {
         kind: 'text',
         body,
         createdAt: ago(daysAgo),
+        likedBy: from === 'sam' ? ['me'] : [],
       });
     }
 
@@ -279,6 +281,7 @@ export class DemoRepository implements Repository {
       body: invite.title,
       challengeId: invite.id,
       createdAt: ago(0.25),
+      likedBy: [],
     });
   }
 
@@ -352,8 +355,12 @@ export class DemoRepository implements Repository {
   }
 
   async listMyChallenges() {
-    const mine = new Set(this.participants.filter((p) => p.userId === this.meId).map((p) => p.challengeId));
-    return this.challenges.filter((c) => mine.has(c.id)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const mine = new Set(
+      this.participants.filter((p) => p.userId === this.meId && p.status === 'active').map((p) => p.challengeId),
+    );
+    return this.challenges
+      .filter((c) => mine.has(c.id) && !isDeadDuel(c))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
   async listMyMemberships() {
@@ -361,6 +368,7 @@ export class DemoRepository implements Repository {
     return mine
       .map((participant) => ({ challenge: this.challenges.find((c) => c.id === participant.challengeId), participant }))
       .filter((m): m is { challenge: Challenge; participant: Participant } => Boolean(m.challenge))
+      .filter(({ challenge }) => challenge.kind !== 'duel' || challenge.inviteStatus === 'accepted')
       .sort((a, b) => b.challenge.createdAt.localeCompare(a.challenge.createdAt));
   }
 
@@ -496,6 +504,7 @@ export class DemoRepository implements Repository {
       user: this.user(run.userId),
       reactions: this.reactions.filter((r) => r.runId === id),
       comments: this.comments.filter((c) => c.runId === id),
+      commenters: this.users.filter((u) => this.comments.some((c) => c.runId === id && c.userId === u.id)),
     };
   }
 
@@ -542,6 +551,7 @@ export class DemoRepository implements Repository {
       userId: this.meId,
       body: text.slice(0, 1000),
       createdAt: new Date().toISOString(),
+      likedBy: [],
     };
     this.messages.push(message);
     this.messageListeners.get(challengeId)?.forEach((fn) => fn(message));
@@ -624,6 +634,35 @@ export class DemoRepository implements Repository {
     if (i < 0) throw new Error('That friend request is no longer open.');
     if (accept) this.friendships[i].status = 'accepted';
     else this.friendships.splice(i, 1);
+  }
+
+  async cancelFriendRequest(userId: string) {
+    this.friendships = this.friendships.filter(
+      (f) => !(f.from === this.meId && f.to === userId && f.status === 'pending'),
+    );
+  }
+
+  async removeFriend(userId: string) {
+    this.friendships = this.friendships.filter((f) => f !== this.friendship(this.meId, userId));
+  }
+
+  private likeListeners = new Set<() => void>();
+
+  async toggleMessageLike(kind: 'direct' | 'challenge', messageId: string) {
+    const list: { id: string; likedBy: string[] }[] = kind === 'direct' ? this.directMessages : this.messages;
+    const m = this.require(
+      list.find((x) => x.id === messageId),
+      'Message',
+    );
+    m.likedBy = m.likedBy.includes(this.meId) ? m.likedBy.filter((u) => u !== this.meId) : [...m.likedBy, this.meId];
+    this.likeListeners.forEach((fn) => fn());
+  }
+
+  subscribeToLikes(onChange: () => void) {
+    this.likeListeners.add(onChange);
+    return () => {
+      this.likeListeners.delete(onChange);
+    };
   }
 
   async listFriendRequests() {
@@ -718,8 +757,8 @@ export class DemoRepository implements Repository {
     return this.dmsWith(userId);
   }
 
-  private pushDm(message: Omit<DirectMessage, 'id' | 'createdAt'>): DirectMessage {
-    const m: DirectMessage = { ...message, id: this.id('dm'), createdAt: new Date().toISOString() };
+  private pushDm(message: Omit<DirectMessage, 'id' | 'createdAt' | 'likedBy'>): DirectMessage {
+    const m: DirectMessage = { ...message, id: this.id('dm'), createdAt: new Date().toISOString(), likedBy: [] };
     this.directMessages.push(m);
     this.dmListeners.forEach((fn) => fn(m));
     return m;

@@ -7,7 +7,7 @@ import { View } from 'react-native';
 import { PressableScale } from '@/components/pressable-scale';
 import { RunCard, relativeTime } from '@/components/run-card';
 import { ThemedText } from '@/components/themed-text';
-import { Button, Card, ErrorText, Field, Loading, Screen, SectionTitle } from '@/components/ui';
+import { Avatar, Button, Card, ErrorText, Field, Loading, Screen, SectionTitle } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
 import { INELIGIBLE_LABELS, eligibility } from '@/domain/challenge';
 import { LINK_LABELS, classifyLink } from '@/domain/links';
@@ -35,7 +35,9 @@ export default function RunScreen() {
       </Screen>
     );
 
-  const { run, user, reactions, comments } = data;
+  const { run, user, reactions, comments, commenters } = data;
+  const commenterName = (id: string) =>
+    id === me?.id ? 'You' : (commenters.find((u) => u.id === id)?.displayName ?? 'Runner');
   const photos = run.attachments.filter((a) => a.kind === 'photo');
   const links = run.attachments.filter((a) => a.kind === 'link');
 
@@ -101,14 +103,27 @@ export default function RunScreen() {
       ))}
 
       <SectionTitle>Comments</SectionTitle>
-      {comments.map((c) => (
-        <Card key={c.id}>
-          <ThemedText type="small" themeColor="textSecondary">
-            {c.userId === me?.id ? 'You' : 'Friend'} · {relativeTime(c.createdAt)}
-          </ThemedText>
-          <ThemedText>{c.body}</ThemedText>
-        </Card>
-      ))}
+      {comments.map((c) => {
+        const name = commenterName(c.userId);
+        const canOpen = c.userId !== me?.id && commenters.some((u) => u.id === c.userId);
+        return (
+          <View key={c.id} style={{ flexDirection: 'row', gap: Spacing.two, alignItems: 'flex-start' }}>
+            <PressableScale
+              disabled={!canOpen}
+              onPress={() => router.push({ pathname: '/user/[id]', params: { id: c.userId } })}
+              accessibilityRole={canOpen ? 'button' : undefined}
+              accessibilityLabel={`${name}'s profile`}>
+              <Avatar name={name} size={36} />
+            </PressableScale>
+            <View style={{ flex: 1, gap: 2 }}>
+              <ThemedText type="small" themeColor="textSecondary">
+                <ThemedText type="smallBold">{name}</ThemedText> · {relativeTime(c.createdAt)}
+              </ThemedText>
+              <ThemedText>{c.body}</ThemedText>
+            </View>
+          </View>
+        );
+      })}
       <Field label="Add a comment" value={comment} onChangeText={setComment} placeholder="Nice one!" maxLength={1000} />
       <Button
         title="Post comment"

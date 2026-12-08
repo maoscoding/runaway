@@ -1,5 +1,6 @@
 import { router } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
+import Animated, { FadeInDown } from 'react-native-reanimated';
 
 import { PressableScale } from '@/components/pressable-scale';
 import { ThemedText } from '@/components/themed-text';
@@ -41,8 +42,14 @@ export default function Messages() {
         />
       ) : null}
       <View>
-        {(data ?? []).map((c) => (
-          <ConversationRow key={`${c.kind}:${c.id}`} conversation={c} />
+        {(data ?? []).map((c, i) => (
+          <Animated.View
+            key={`${c.kind}:${c.id}`}
+            entering={FadeInDown.delay(Math.min(i, 10) * 40)
+              .springify()
+              .damping(18)}>
+            <ConversationRow conversation={c} />
+          </Animated.View>
         ))}
       </View>
     </Screen>

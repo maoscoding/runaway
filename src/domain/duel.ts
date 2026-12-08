@@ -28,6 +28,13 @@ import { formatDistance, metresPerUnit } from './units';
 
 export type DuelInviteState = 'pending' | 'expired' | 'accepted' | 'declined' | 'cancelled';
 
+/** A 1v1 that was declined, cancelled or never accepted in time never happened: keep it out of lists. */
+export function isDeadDuel(challenge: Challenge, now: Date = new Date()): boolean {
+  if (challenge.kind !== 'duel') return false;
+  const state = duelInviteState(challenge, now);
+  return state === 'declined' || state === 'cancelled' || state === 'expired';
+}
+
 /** A scheduled invite that nobody accepted before its start time has expired. */
 export function duelInviteState(challenge: Challenge, now: Date = new Date()): DuelInviteState {
   const status = challenge.inviteStatus ?? 'accepted';

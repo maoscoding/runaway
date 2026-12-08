@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { defaultRules } from '../challenge';
+import { defaultRules, eligibility } from '../challenge';
 import {
   DEFAULT_SETTINGS,
   challengeDetailLines,
   duelInviteState,
   duelState,
   headToHead,
+  isDeadDuel,
   sameSettings,
   settingsFromChallenge,
   type DuelData,
@@ -73,6 +74,15 @@ const AFTER = new Date('2026-12-10T00:00:00Z');
 const DURING = new Date('2026-12-05T00:00:00Z');
 
 describe('1v1 invites', () => {
+  it("doesn't count runs in a 1v1 until it's accepted", () => {
+    const c = duel({ inviteStatus: 'pending', startMode: 'now' });
+    const p = { challengeId: c.id, userId: 'me', joinedAt: START, status: 'active' as const };
+    expect(eligibility(run('me', 5000), c, p)).toEqual({ counts: false, reason: 'duel_not_accepted' });
+    expect(eligibility(run('me', 5000), { ...c, inviteStatus: 'accepted' }, p).counts).toBe(true);
+    expect(isDeadDuel(duel({ inviteStatus: 'declined' }))).toBe(true);
+    expect(isDeadDuel(duel({ inviteStatus: 'pending' }))).toBe(false);
+  });
+
   it('expires a scheduled invite once its start time passes', () => {
     const scheduled = duel({ inviteStatus: 'pending', startMode: 'scheduled' });
     expect(duelInviteState(scheduled, new Date('2026-11-30T00:00:00Z'))).toBe('pending');

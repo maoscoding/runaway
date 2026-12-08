@@ -1,6 +1,6 @@
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { Switch, View } from 'react-native';
+import { StyleSheet, Switch, View } from 'react-native';
 
 import { PressableScale } from '@/components/pressable-scale';
 import { StartTimePicker } from '@/components/start-time-picker';
@@ -48,17 +48,13 @@ const CUSTOM_UNIT_CHIPS: { value: 'hours' | 'days'; label: string }[] = [
   { value: 'days', label: 'Days' },
 ];
 const GROUP_START_MODES: StartMode[] = ['now', 'manual', 'scheduled'];
-const DUEL_START_MODES: StartMode[] = ['on_accept', 'now', 'manual', 'scheduled'];
+// A 1v1 sent from someone's page always starts when they accept.
+const DUEL_START_MODES: StartMode[] = ['on_accept'];
 const START_HINTS: Record<StartMode, string> = {
   now: 'The challenge starts as soon as you create it.',
   manual: 'Invite people first, then press Start on the challenge when everyone is in.',
   scheduled: 'The challenge starts on its own at this time.',
   on_accept: 'The challenge starts the moment they accept.',
-};
-const DUEL_START_HINTS: Partial<Record<StartMode, string>> = {
-  now: 'The clock starts as soon as you send it. Their runs count once they accept.',
-  manual: 'Once they accept, press Start on the challenge when you are both ready.',
-  scheduled: "Starts on its own at this time. If they haven't accepted by then, the invite expires.",
 };
 
 /** Tomorrow at 07:00 local time: a sensible first suggestion for "Pick a time". */
@@ -83,7 +79,9 @@ export default function NewChallenge() {
 
   const person = useQuery((r) => (opponent ? r.getPerson(opponent) : Promise.resolve(null)), [opponent]);
   const lastDuel = person.data?.duels[0]?.challenge;
-  const lastSettings = lastDuel ? settingsFromChallenge(lastDuel, units) : undefined;
+  const lastSettings = lastDuel
+    ? { ...settingsFromChallenge(lastDuel, units), startMode: 'on_accept' as const }
+    : undefined;
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -223,23 +221,17 @@ export default function NewChallenge() {
     <Screen>
       {isDuel ? <Stack.Screen options={{ title: opponentName ? `Challenge ${opponentName}` : 'New 1v1' }} /> : null}
       {lastSettings ? (
-        <Card style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.two }}>
-          <View style={{ flex: 1 }}>
-            <ThemedText type="smallBold">Copy last settings</ThemedText>
-            <ThemedText type="small" themeColor="textSecondary">
-              {copyOn
-                ? `Same settings as "${lastDuel!.title}". Change anything to turn this off.`
-                : 'Turn on to use the settings from your last challenge with them again.'}
-            </ThemedText>
-          </View>
-          <Switch
-            value={copyOn}
-            onValueChange={(on) => {
-              if (on) setSettings(lastSettings);
-            }}
-            accessibilityLabel="Copy last settings"
-          />
-        </Card>
+        <PressableScale
+          pressedScale={0.94}
+          accessibilityRole="button"
+          accessibilityState={{ selected: copyOn }}
+          accessibilityHint={copyOn ? undefined : 'Uses the settings from your last challenge with them'}
+          onPress={() => setSettings(lastSettings)}
+          style={[styles.copyButton, { backgroundColor: copyOn ? theme.tint : theme.backgroundSelected }]}>
+          <ThemedText type="smallBold" style={{ color: copyOn ? theme.onTint : theme.text, fontSize: 16 }}>
+            Copy last settings
+          </ThemedText>
+        </PressableScale>
       ) : null}
       <SectionTitle>Details</SectionTitle>
       <Card>
@@ -287,11 +279,10 @@ export default function NewChallenge() {
         </Card>
       ) : null}
 
-      <SectionTitle>Duration</SectionTitle>
+      <SectionTitle>{isRace ? 'Cutoff' : 'Duration'}</SectionTitle>
       <Card>
         {isRace ? (
           <>
-            <ThemedText type="smallBold">Cutoff</ThemedText>
             <Chips options={CUTOFF_CHIPS} value={cutoffKey} onChange={setCutoffKey} />
             {customFields}
             <ThemedText type="small" themeColor="textSecondary">
@@ -302,7 +293,6 @@ export default function NewChallenge() {
           </>
         ) : (
           <>
-            <ThemedText type="smallBold">Duration</ThemedText>
             <Chips options={DURATION_CHIPS} value={durationKey} onChange={setDurationKey} />
             {customFields}
           </>
@@ -313,7 +303,7 @@ export default function NewChallenge() {
       <Card>
         <Chips options={startChips} value={startMode} onChange={setStartMode} />
         <ThemedText type="small" themeColor="textSecondary">
-          {(isDuel && DUEL_START_HINTS[startMode]) || START_HINTS[startMode]}
+          {START_HINTS[startMode]}
         </ThemedText>
         {startMode === 'scheduled' ? (
           <StartTimePicker value={scheduledAt} onChange={setScheduledAt} minimumDate={new Date()} />
@@ -359,3 +349,12 @@ export default function NewChallenge() {
     </Screen>
   );
 }
+
+const styles = StyleSheet.create({
+  copyButton: {
+    alignSelf: 'center',
+    borderRadius: 999,
+    paddingVertical: Spacing.two + 2,
+    paddingHorizontal: Spacing.four,
+  },
+});

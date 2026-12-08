@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { eligibility, initialWindow } from '@/domain/challenge';
+import { isDeadDuel } from '@/domain/duel';
 import type {
   Attachment,
   Challenge,
@@ -182,6 +183,7 @@ export class SupabaseRepository implements Repository {
       .map((r) => r.challenges)
       .filter(Boolean)
       .map(toChallenge)
+      .filter((c) => !isDeadDuel(c))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
@@ -193,6 +195,7 @@ export class SupabaseRepository implements Repository {
     return rows
       .filter((r) => r.challenges)
       .map((r) => ({ challenge: toChallenge(r.challenges), participant: toParticipant(r) }))
+      .filter(({ challenge }) => challenge.kind !== 'duel' || challenge.inviteStatus === 'accepted')
       .sort((a, b) => b.challenge.createdAt.localeCompare(a.challenge.createdAt));
   }
 
@@ -358,13 +361,16 @@ export class SupabaseRepository implements Repository {
     const [run, reactions, comments] = await Promise.all([
       this.db.from('runs').select(`${RUN_SELECT}, profiles(*)`).eq('id', id).single().then(check),
       this.db.from('reactions').select('*').eq('run_id', id).then(check),
-      this.db.from('comments').select('*').eq('run_id', id).order('created_at').then(check),
+      this.db.from('comments').select('*, profiles(*)').eq('run_id', id).order('created_at').then(check),
     ]);
+    const commenters = new Map<string, User>();
+    for (const c of comments as Row[]) if (c.profiles) commenters.set(c.user_id, toUser(c.profiles));
     return {
       run: toRun(run),
       user: toUser((run as Row).profiles),
       reactions: (reactions as Row[]).map(toReaction),
       comments: (comments as Row[]).map(toComment),
+      commenters: [...commenters.values()],
     };
   }
 
@@ -412,7 +418,7 @@ export class SupabaseRepository implements Repository {
     const rows = check(
       await this.db
         .from('challenge_messages')
-        .select('*')
+        .select('*, message_likes(user_id)')
         .eq('challenge_id', challengeId)
         .order('created_at', { ascending: true })
         .limit(500),
@@ -471,6 +477,46 @@ export class SupabaseRepository implements Repository {
 
   async respondToFriendRequest(userId: string, accept: boolean) {
     check(await this.db.rpc('respond_to_friend_request', { requester: userId, accept }));
+  }
+
+  async cancelFriendRequest(userId: string) {
+    const me = await this.myId();
+    check(
+      await this.db.from('friendships').delete().match({ requester_id: me, addressee_id: userId, status: 'pending' }),
+    );
+  }
+
+  async removeFriend(userId: string) {
+    const me = await this.myId();
+    check(
+      await this.db
+        .from('friendships')
+        .delete()
+        .or(
+          `and(requester_id.eq.${me},addressee_id.eq.${userId}),and(requester_id.eq.${userId},addressee_id.eq.${me})`,
+        ),
+    );
+  }
+
+  async toggleMessageLike(kind: 'direct' | 'challenge', messageId: string) {
+    const me = await this.myId();
+    const column = kind === 'direct' ? 'direct_message_id' : 'challenge_message_id';
+    const existing = check(
+      await this.db.from('message_likes').select('id').eq(column, messageId).eq('user_id', me).maybeSingle(),
+    ) as Row | null;
+    if (existing) check(await this.db.from('message_likes').delete().eq('id', existing.id));
+    else check(await this.db.from('message_likes').insert({ user_id: me, [column]: messageId }));
+  }
+
+  subscribeToLikes(onChange: () => void) {
+    // Any like or unlike (Realtime only sends likes you can see) reloads the open chat's hearts.
+    const channel = this.db
+      .channel(`likes:${Math.random().toString(36).slice(2)}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'message_likes' }, () => onChange())
+      .subscribe();
+    return () => {
+      this.db.removeChannel(channel);
+    };
   }
 
   /** Your friendship rows, with the other person's id. */
@@ -630,7 +676,7 @@ export class SupabaseRepository implements Repository {
     const rows = check(
       await this.db
         .from('direct_messages')
-        .select('*')
+        .select('*, message_likes(user_id)')
         .or(`and(sender_id.eq.${me},recipient_id.eq.${userId}),and(sender_id.eq.${userId},recipient_id.eq.${me})`)
         .order('created_at', { ascending: true })
         .limit(500),
@@ -732,6 +778,7 @@ const toMessage = (r: Row): ChatMessage => ({
   userId: r.user_id,
   body: r.body,
   createdAt: r.created_at,
+  likedBy: ((r.message_likes as Row[] | undefined) ?? []).map((l) => l.user_id as string),
 });
 
 const toReaction = (r: Row): Reaction => ({
@@ -758,4 +805,5 @@ const toDirectMessage = (r: Row): DirectMessage => ({
   body: r.body,
   challengeId: r.challenge_id ?? undefined,
   createdAt: r.created_at,
+  likedBy: ((r.message_likes as Row[] | undefined) ?? []).map((l) => l.user_id as string),
 });

@@ -7,6 +7,7 @@ import { DuelCard } from '@/components/duel-card';
 import { ThemedText } from '@/components/themed-text';
 import { Avatar, ErrorText, Loading, Screen } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
+import { useMessageLikes } from '@/hooks/use-message-likes';
 import type { DirectMessage } from '@/domain/types';
 import { useAppData, useQuery } from '@/data';
 
@@ -35,11 +36,13 @@ export default function DirectChat() {
     [repo, id, invalidate],
   );
 
-  const messages = useMemo(() => {
+  // Oldest first. Merge by id so nothing shows twice; reloaded copies (with fresh likes) win.
+  const merged = useMemo(() => {
     const byId = new Map<string, DirectMessage>();
-    for (const m of [...(history.data ?? []), ...live]) byId.set(m.id, m);
+    for (const m of [...live, ...(history.data ?? [])]) byId.set(m.id, m);
     return [...byId.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }, [history.data, live]);
+  const { messages, toggle } = useMessageLikes('direct', merged, history);
 
   const duels = useMemo(() => new Map((person.data?.duels ?? []).map((d) => [d.challenge.id, d])), [person.data]);
 
@@ -63,6 +66,7 @@ export default function DirectChat() {
     body: m.body,
     createdAt: m.createdAt,
     kind: m.kind === 'text' ? 'text' : m.kind === 'duel_invite' ? 'card' : 'note',
+    likedBy: m.likedBy,
   }));
   const byId = new Map(messages.map((m) => [m.id, m]));
 
@@ -89,6 +93,7 @@ export default function DirectChat() {
         meId={me?.id}
         nameOf={(uid) => (uid === me?.id ? 'You' : user.displayName)}
         showNames={false}
+        onToggleLike={(item) => toggle(item.id)}
         renderSpecial={(item) => {
           const m = byId.get(item.id)!;
           if (m.kind === 'duel_invite') {

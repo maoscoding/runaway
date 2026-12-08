@@ -182,6 +182,8 @@ export interface ChatMessage {
   userId: string;
   body: string;
   createdAt: string;
+  /** People who double-tapped to like it. */
+  likedBy: string[];
 }
 
 /**
@@ -197,6 +199,8 @@ export interface DirectMessage {
   body: string;
   challengeId?: string;
   createdAt: string;
+  /** People who double-tapped to like it. */
+  likedBy: string[];
 }
 
 /** How you're connected to someone. */

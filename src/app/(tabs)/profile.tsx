@@ -1,4 +1,4 @@
-import { Link } from 'expo-router';
+import { Link, router } from 'expo-router';
 import { Alert, View } from 'react-native';
 
 import { PressableScale } from '@/components/pressable-scale';
@@ -19,6 +19,10 @@ const UNIT_OPTIONS = [
 export default function Profile() {
   const { me, repo, refreshMe } = useAppData();
   const { data: runs } = useQuery((r) => r.listMyRuns());
+  const { data: requests } = useQuery((r) => r.listFriendRequests());
+  const { data: blocked } = useQuery((r) => r.listBlocked());
+  const received = requests?.incoming.length ?? 0;
+  const sent = requests?.outgoing.length ?? 0;
   if (!me) return <Loading />;
 
   const total = (runs ?? []).reduce((s, r) => s + r.distanceM, 0);
@@ -55,6 +59,20 @@ export default function Profile() {
           </Link>
         ))}
         {runs?.length === 0 ? <ThemedText themeColor="textSecondary">No runs logged yet.</ThemedText> : null}
+      </Card>
+
+      <SectionTitle>Friends</SectionTitle>
+      <Card style={{ gap: 0, paddingVertical: Spacing.one }}>
+        <ProfileRow
+          title="Friend requests"
+          detail={received || sent ? `${received} received · ${sent} sent` : 'None waiting'}
+          onPress={() => router.push('/friends')}
+        />
+        <ProfileRow
+          title="Blocked"
+          detail={blocked?.length ? `${blocked.length} ${blocked.length === 1 ? 'person' : 'people'}` : 'Nobody'}
+          onPress={() => router.push('/blocked')}
+        />
       </Card>
 
       <SectionTitle>Units</SectionTitle>
@@ -95,5 +113,19 @@ export default function Profile() {
         }}
       />
     </Screen>
+  );
+}
+
+function ProfileRow({ title, detail, onPress }: { title: string; detail: string; onPress: () => void }) {
+  return (
+    <PressableScale
+      onPress={onPress}
+      accessibilityRole="button"
+      style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: Spacing.two + 2 }}>
+      <ThemedText style={{ flex: 1 }}>{title}</ThemedText>
+      <ThemedText type="small" themeColor="textSecondary">
+        {detail} ›
+      </ThemedText>
+    </PressableScale>
   );
 }
