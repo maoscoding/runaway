@@ -11,9 +11,10 @@ import {
   ACTIVITY_LABELS,
   DURATION_OPTIONS,
   FORMAT_INFO,
-  MAX_CUSTOM_DAYS,
   RACE_CUTOFF_OPTIONS,
   defaultRules,
+  durationLabel,
+  parseCustomDuration,
 } from '@/domain/challenge';
 import type { ActivityType, ChallengeDuration, ChallengeFormat, StartMode } from '@/domain/types';
 import { formatDistance, parseDistance, unitLabel } from '@/domain/units';
@@ -29,7 +30,14 @@ const CUTOFF_CHIPS = [
   ...RACE_CUTOFF_OPTIONS.map((o) => ({ value: o.key, label: o.label })),
   { value: 'custom', label: 'Custom' },
 ];
-const DURATION_CHIPS = DURATION_OPTIONS.map((o) => ({ value: o.key, label: o.label }));
+const DURATION_CHIPS = [
+  ...DURATION_OPTIONS.map((o) => ({ value: o.key, label: o.label })),
+  { value: 'custom', label: 'Custom' },
+];
+const CUSTOM_UNIT_CHIPS: { value: 'hours' | 'days'; label: string }[] = [
+  { value: 'hours', label: 'Hours' },
+  { value: 'days', label: 'Days' },
+];
 const START_CHIPS: { value: StartMode; label: string }[] = [
   { value: 'now', label: 'Start now' },
   { value: 'manual', label: 'Start later' },
@@ -60,7 +68,8 @@ export default function NewChallenge() {
   const [format, setFormat] = useState<ChallengeFormat>('most_distance');
   const [target, setTarget] = useState('100');
   const [cutoffKey, setCutoffKey] = useState('none');
-  const [customDays, setCustomDays] = useState('21');
+  const [customAmount, setCustomAmount] = useState('21');
+  const [customUnit, setCustomUnit] = useState<'hours' | 'days'>('days');
   const [durationKey, setDurationKey] = useState('7d');
   const [startMode, setStartMode] = useState<StartMode>('now');
   const [scheduledAt, setScheduledAt] = useState(defaultScheduledStart);
@@ -76,15 +85,25 @@ export default function NewChallenge() {
     setActivities((list) => (list.includes(a) ? list.filter((x) => x !== a) : [...list, a]));
 
   /** The chosen duration, or an error message. null means no time limit. */
+  const key = isRace ? cutoffKey : durationKey;
   const pickDuration = (): ChallengeDuration | null | string => {
+    if (key === 'custom') return parseCustomDuration(customAmount, customUnit);
     if (!isRace) return DURATION_OPTIONS.find((o) => o.key === durationKey)?.duration ?? DURATION_OPTIONS[0].duration;
-    if (cutoffKey !== 'custom') return RACE_CUTOFF_OPTIONS.find((o) => o.key === cutoffKey)?.duration ?? null;
-    const days = Number(customDays);
-    if (!Number.isInteger(days) || days < 1 || days > MAX_CUSTOM_DAYS) {
-      return `Pick a cutoff between 1 and ${MAX_CUSTOM_DAYS} days.`;
-    }
-    return { unit: 'days', count: days };
+    return RACE_CUTOFF_OPTIONS.find((o) => o.key === cutoffKey)?.duration ?? null;
   };
+  const customFields =
+    key === 'custom' ? (
+      <>
+        <Chips options={CUSTOM_UNIT_CHIPS} value={customUnit} onChange={setCustomUnit} />
+        <Field
+          label={customUnit === 'hours' ? 'Hours' : 'Days'}
+          value={customAmount}
+          onChangeText={setCustomAmount}
+          keyboardType="number-pad"
+          placeholder={customUnit === 'hours' ? '48' : '21'}
+        />
+      </>
+    ) : null;
 
   const submit = async () => {
     const targetM = parseDistance(target, units);
@@ -99,7 +118,7 @@ export default function NewChallenge() {
 
     const autoTitle = isRace
       ? `Race to ${formatDistance(targetM ?? 0, units, 0)}`
-      : `${FORMAT_INFO[format].name}: ${duration?.count ?? ''} days`;
+      : `${FORMAT_INFO[format].name}: ${durationLabel(duration)}`;
     setBusy(true);
     setError(null);
     try {
@@ -182,9 +201,7 @@ export default function NewChallenge() {
           <>
             <ThemedText type="smallBold">Cutoff</ThemedText>
             <Chips options={CUTOFF_CHIPS} value={cutoffKey} onChange={setCutoffKey} />
-            {cutoffKey === 'custom' ? (
-              <Field label="Days" value={customDays} onChangeText={setCustomDays} keyboardType="number-pad" />
-            ) : null}
+            {customFields}
             <ThemedText type="small" themeColor="textSecondary">
               {cutoffKey === 'none'
                 ? 'Runs until someone reaches the distance.'
@@ -195,6 +212,7 @@ export default function NewChallenge() {
           <>
             <ThemedText type="smallBold">Duration</ThemedText>
             <Chips options={DURATION_CHIPS} value={durationKey} onChange={setDurationKey} />
+            {customFields}
           </>
         )}
       </Card>
