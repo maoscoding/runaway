@@ -5,6 +5,8 @@ import {
   StyleSheet,
   TextInput,
   View,
+  KeyboardAvoidingView,
+  Platform,
   type StyleProp,
   type TextInputProps,
   type ViewStyle,
@@ -22,13 +24,29 @@ export function Screen({ children, scroll = true }: { children: ReactNode; scrol
   const body = <View style={styles.screenInner}>{children}</View>;
   return (
     <SafeAreaView edges={['bottom']} style={{ flex: 1, backgroundColor: theme.background }}>
-      {scroll ? (
-        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-          {body}
-        </ScrollView>
-      ) : (
-        body
-      )}
+      {/*
+        Keep focused text boxes above the keyboard on every screen.
+        iOS: the ScrollView adds a bottom inset the size of the keyboard and scrolls
+        the focused input into view. Android: KeyboardAvoidingView shrinks the screen
+        so the ScrollView can scroll the input up. Both are built into React Native,
+        so this works in Expo Go.
+      */}
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'android' ? 'padding' : undefined}
+        enabled={Platform.OS === 'android'}>
+        {scroll ? (
+          <ScrollView
+            contentContainerStyle={styles.scroll}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+            automaticallyAdjustKeyboardInsets>
+            {body}
+          </ScrollView>
+        ) : (
+          body
+        )}
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
