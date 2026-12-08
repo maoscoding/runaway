@@ -17,7 +17,6 @@ export default function Friends() {
   const theme = useTheme();
   const code = useQuery((r) => r.getMyFriendCode());
   const requests = useQuery((r) => r.listFriendRequests());
-  const blocked = useQuery((r) => r.listBlocked());
   const refresh = usePullToRefresh(requests.loading);
 
   const [copied, setCopied] = useState(false);
@@ -76,21 +75,15 @@ export default function Friends() {
     }
   };
 
-  const unblock = (userId: string, name: string) =>
-    Alert.alert(
-      `Unblock ${name}?`,
-      "You'll be able to see each other again. You won't be friends until one of you adds the other.",
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Unblock',
-          onPress: async () => {
-            await repo.unblock(userId);
-            invalidate();
-          },
-        },
-      ],
-    );
+  const cancelRequest = async (user: User) => {
+    setRowError(null);
+    try {
+      await repo.cancelFriendRequest(user.id);
+      invalidate();
+    } catch (e) {
+      setRowError((e as Error).message);
+    }
+  };
 
   const incoming = requests.data?.incoming ?? [];
   const outgoing = requests.data?.outgoing ?? [];
@@ -184,7 +177,7 @@ export default function Friends() {
 
       {outgoing.length ? (
         <>
-          <SectionTitle>Sent</SectionTitle>
+          <SectionTitle>Sent requests</SectionTitle>
           <Card style={{ gap: Spacing.three }}>
             {outgoing.map((u) => (
               <View key={u.id} style={styles.personRow}>
@@ -192,27 +185,13 @@ export default function Friends() {
                 <ThemedText style={{ flex: 1 }} numberOfLines={1}>
                   {u.displayName}
                 </ThemedText>
-                <ThemedText type="small" themeColor="textSecondary">
-                  Waiting
-                </ThemedText>
-              </View>
-            ))}
-          </Card>
-        </>
-      ) : null}
-
-      {blocked.data?.length ? (
-        <>
-          <SectionTitle>Blocked</SectionTitle>
-          <Card style={{ gap: Spacing.three }}>
-            {blocked.data.map((b) => (
-              <View key={b.userId} style={styles.personRow}>
-                <ThemedText style={{ flex: 1 }} numberOfLines={1}>
-                  {b.displayName}
-                </ThemedText>
-                <Pressable onPress={() => unblock(b.userId, b.displayName)} hitSlop={8} accessibilityRole="button">
-                  <ThemedText type="small" style={{ color: theme.tint }}>
-                    Unblock
+                <Pressable
+                  onPress={() => cancelRequest(u)}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Cancel your request to ${u.displayName}`}>
+                  <ThemedText type="small" themeColor="danger">
+                    Cancel
                   </ThemedText>
                 </Pressable>
               </View>

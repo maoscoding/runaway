@@ -145,6 +145,7 @@ export function challengeStatus(challenge: Challenge, now: Date = new Date()): C
 export type IneligibleReason =
   | 'not_participant'
   | 'not_started'
+  | 'duel_not_accepted'
   | 'before_window'
   | 'before_joining'
   | 'after_window'
@@ -157,6 +158,7 @@ export type IneligibleReason =
 export const INELIGIBLE_LABELS: Record<IneligibleReason, string> = {
   not_participant: "You're not in this challenge.",
   not_started: "The challenge hasn't started yet.",
+  duel_not_accepted: "This 1v1 hasn't been accepted.",
   before_window: 'You finished it before the challenge started.',
   before_joining: 'You finished it before you joined.',
   after_window: 'It started after the challenge ended.',
@@ -181,6 +183,7 @@ export function eligibility(
   if (!participant || participant.status !== 'active' || participant.userId !== run.userId) {
     return fail('not_participant');
   }
+  if (challenge.kind === 'duel' && challenge.inviteStatus !== 'accepted') return fail('duel_not_accepted');
   if (!challenge.startsAt) return fail('not_started');
   const start = Date.parse(run.startTime);
   const end = start + run.durationS * 1000;

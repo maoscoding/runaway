@@ -88,4 +88,44 @@ describe('friends, messages and 1v1s (demo mode)', () => {
     expect((await repo.getPerson('sam')).relation).toBe('none');
     await repo.report('sam', 'Harassment or bullying', 'test');
   });
+
+  it('likes and unlikes messages with a double tap', async () => {
+    const repo = new DemoRepository();
+    let changes = 0;
+    const stop = repo.subscribeToLikes(() => changes++);
+    const msg = (await repo.listDirectMessages('priya'))[0];
+    await repo.toggleMessageLike('direct', msg.id);
+    expect((await repo.listDirectMessages('priya'))[0].likedBy).toEqual(['me']);
+    await repo.toggleMessageLike('direct', msg.id);
+    expect((await repo.listDirectMessages('priya'))[0].likedBy).toEqual([]);
+    stop();
+    expect(changes).toBe(2);
+  });
+
+  it('removes friends and cancels sent requests', async () => {
+    const repo = new DemoRepository();
+    await repo.removeFriend('sam');
+    expect((await repo.getPerson('sam')).relation).toBe('none');
+    await repo.sendFriendRequestTo('sam');
+    expect((await repo.listFriendRequests()).outgoing.map((u) => u.id)).toEqual(['sam']);
+    await repo.cancelFriendRequest('sam');
+    expect((await repo.listFriendRequests()).outgoing).toEqual([]);
+  });
+
+  it('keeps unanswered 1v1s out of run counting, and dead ones out of Challenges', async () => {
+    const repo = new DemoRepository();
+    const duel = await repo.createDuel('sam', input);
+    expect((await repo.listMyMemberships()).some((m) => m.challenge.id === duel.id)).toBe(false);
+    expect((await repo.listMyChallenges()).some((c) => c.id === duel.id)).toBe(true);
+    await repo.cancelDuel(duel.id);
+    expect((await repo.listMyChallenges()).some((c) => c.id === duel.id)).toBe(false);
+  });
+
+  it('names the people who commented on a run', async () => {
+    const repo = new DemoRepository();
+    const run = (await repo.listFeed())[0].run;
+    await repo.comment(run.id, 'Nice');
+    const { commenters } = await repo.getRun(run.id);
+    expect(commenters.map((u) => u.id)).toEqual(['me']);
+  });
 });

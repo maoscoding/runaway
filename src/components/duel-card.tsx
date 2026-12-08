@@ -63,7 +63,7 @@ export function DuelCard({ duel, otherName }: { duel?: DuelData; otherName: stri
     .join(' · ');
 
   return (
-    <Card style={[styles.card, { borderColor: theme.tint }, mine ? styles.mine : styles.theirs]}>
+    <Card style={[styles.card, { borderColor: theme.tint }]}>
       <View style={styles.header}>
         <View style={{ flex: 1, gap: 2 }}>
           <ThemedText type="small" themeColor="textSecondary">
@@ -143,9 +143,7 @@ export function DuelCard({ duel, otherName }: { duel?: DuelData; otherName: stri
 }
 
 const styles = StyleSheet.create({
-  card: { borderWidth: 1, gap: Spacing.two, width: '88%' },
-  mine: { alignSelf: 'flex-end' },
-  theirs: { alignSelf: 'flex-start' },
+  card: { borderWidth: 1, gap: Spacing.two, width: '92%', alignSelf: 'center' },
   header: { flexDirection: 'row', alignItems: 'flex-start', gap: Spacing.two },
   info: {
     width: 22,

@@ -91,6 +91,7 @@ export function usePullToRefresh(loading: boolean) {
 export function useQuery<T>(load: (repo: Repository) => Promise<T>, deps: (string | number | undefined)[] = []) {
   const { repo, version } = useAppData();
   const [tick, setTick] = useState(0);
+  const reload = useCallback(() => setTick((t) => t + 1), []);
   const key = JSON.stringify([version, tick, ...deps]);
   const [state, setState] = useState<{ key: string; data?: T; error: Error | null }>({ key: '', error: null });
 
@@ -111,6 +112,6 @@ export function useQuery<T>(load: (repo: Repository) => Promise<T>, deps: (strin
     error: state.error,
     /** True until the data for the current inputs has arrived (stale data stays visible meanwhile). */
     loading: state.key !== key,
-    reload: () => setTick((t) => t + 1),
+    reload,
   };
 }

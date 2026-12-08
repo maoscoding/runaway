@@ -132,7 +132,7 @@ export interface Repository {
   signOut(): Promise<void>;
 
   listMyChallenges(): Promise<Challenge[]>;
-  /** Challenges you're active in, with your participant row (for "does this run count?"). */
+  /** Challenges you're active in, with your participant row (for "does this run count?"). 1v1s only once accepted. */
   listMyMemberships(): Promise<{ challenge: Challenge; participant: Participant }[]>;
   getChallenge(id: string): Promise<ChallengeDetail>;
   createChallenge(input: NewChallengeInput): Promise<Challenge>;
@@ -146,7 +146,8 @@ export interface Repository {
   excludeRun(challengeId: string, runId: string, reason: string): Promise<void>;
 
   logRun(input: NewRunInput): Promise<Run>;
-  getRun(id: string): Promise<{ run: Run; user: User; reactions: Reaction[]; comments: Comment[] }>;
+  /** commenters: the people who wrote the comments, for their names and pictures. */
+  getRun(id: string): Promise<{ run: Run; user: User; reactions: Reaction[]; comments: Comment[]; commenters: User[] }>;
   listFeed(): Promise<FeedItem[]>;
   listMyRuns(): Promise<Run[]>;
   react(runId: string, emoji: ReactionEmoji): Promise<void>;
@@ -166,6 +167,9 @@ export interface Repository {
   /** "Add friend" on the page of someone you share a challenge with. */
   sendFriendRequestTo(userId: string): Promise<'sent' | 'accepted'>;
   respondToFriendRequest(userId: string, accept: boolean): Promise<void>;
+  /** Takes back a request you sent that hasn't been answered. */
+  cancelFriendRequest(userId: string): Promise<void>;
+  removeFriend(userId: string): Promise<void>;
   listFriendRequests(): Promise<FriendRequests>;
   getPerson(userId: string): Promise<PersonDetail>;
   /** Ends the friendship and hides you from each other everywhere. */
@@ -181,6 +185,10 @@ export interface Repository {
   sendDirectMessage(userId: string, body: string): Promise<DirectMessage>;
   /** Calls onMessage for each new message between you and this person. Returns an unsubscribe function. */
   subscribeToDirectMessages(userId: string, onMessage: (message: DirectMessage) => void): () => void;
+  /** Double tap: likes a message, or takes the like back. */
+  toggleMessageLike(kind: 'direct' | 'challenge', messageId: string): Promise<void>;
+  /** Calls onChange when anyone likes or unlikes a message you can see. Returns an unsubscribe function. */
+  subscribeToLikes(onChange: () => void): () => void;
 
   // 1v1 challenges, sent as a card in the chat
   createDuel(opponentId: string, input: NewChallengeInput): Promise<Challenge>;

@@ -7,6 +7,7 @@ import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Empty, ErrorText, Field, Loading, Screen, SectionTitle } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
 import { FORMAT_INFO, challengeStatus, timeLeftLabel } from '@/domain/challenge';
+import { duelInviteState } from '@/domain/duel';
 import { buildLeaderboard } from '@/domain/scoring';
 import type { Challenge } from '@/domain/types';
 import { useAppData, usePullToRefresh, useQuery } from '@/data';
@@ -67,7 +68,9 @@ export default function Challenges() {
                         {c.title}
                       </ThemedText>
                       <ThemedText type="small" themeColor="textSecondary">
-                        {FORMAT_INFO[c.format].name} · {timeLeftLabel(c)}
+                        {c.kind === 'duel' ? '1v1 · ' : ''}
+                        {FORMAT_INFO[c.format].name} ·{' '}
+                        {duelInviteState(c) === 'pending' ? 'Waiting for them to accept' : timeLeftLabel(c)}
                       </ThemedText>
                     </View>
                     <RankBadge rank={ranks?.get(c.id)} />

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { ChatView } from '@/components/chat-view';
 import { ErrorText, Loading, Screen } from '@/components/ui';
+import { useMessageLikes } from '@/hooks/use-message-likes';
 import type { ChatMessage } from '@/domain/types';
 import { useAppData, useQuery } from '@/data';
 
@@ -18,12 +19,13 @@ export default function ChallengeChat() {
   // New messages from anyone (including this phone) arrive here.
   useEffect(() => repo.subscribeToMessages(id, (m) => setLive((list) => [...list, m])), [repo, id]);
 
-  // Oldest first. Merge by id so nothing shows twice.
-  const messages = useMemo(() => {
+  // Oldest first. Merge by id so nothing shows twice; reloaded copies (with fresh likes) win.
+  const merged = useMemo(() => {
     const byId = new Map<string, ChatMessage>();
-    for (const m of [...(history.data ?? []), ...live]) byId.set(m.id, m);
+    for (const m of [...live, ...(history.data ?? [])]) byId.set(m.id, m);
     return [...byId.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }, [history.data, live]);
+  const { messages, toggle } = useMessageLikes('challenge', merged, history);
 
   const names = useMemo(
     () => new Map((detail.data?.users ?? []).map((u) => [u.id, u.id === me?.id ? 'You' : u.displayName])),
@@ -47,6 +49,7 @@ export default function ChallengeChat() {
         meId={me?.id}
         nameOf={(uid) => names.get(uid) ?? 'Runner'}
         showNames
+        onToggleLike={(item) => toggle(item.id)}
         onPressUser={(uid) => names.has(uid) && router.push({ pathname: '/user/[id]', params: { id: uid } })}
         onSend={async (body) => {
           const sent = await repo.sendMessage(id, body);
