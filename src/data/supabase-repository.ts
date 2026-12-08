@@ -7,9 +7,12 @@ import type {
   ChallengeEntry,
   ChatMessage,
   Comment,
+  DirectMessage,
   Participant,
   Reaction,
   ReactionEmoji,
+  Relation,
+  ReportReason,
   Run,
   User,
 } from '@/domain/types';
@@ -17,6 +20,7 @@ import type {
 import { buildManualRun } from './build-run';
 import type {
   ChallengeDetail,
+  Conversation,
   FeedItem,
   InvitePreview,
   NewChallengeInput,
@@ -82,6 +86,10 @@ const toChallenge = (r: Row): Challenge => ({
   visibility: r.visibility,
   rematchOf: r.rematch_of ?? undefined,
   createdAt: r.created_at,
+  kind: r.kind ?? 'group',
+  opponentId: r.opponent_id ?? undefined,
+  inviteStatus: r.invite_status ?? undefined,
+  startMode: r.start_mode ?? undefined,
 });
 
 const toParticipant = (r: Row): Participant => ({
@@ -209,7 +217,8 @@ export class SupabaseRepository implements Repository {
     return {
       challenge: c,
       participants: (participants as Row[]).map(toParticipant),
-      users: (participants as Row[]).map((p) => toUser(p.profiles)),
+      // Someone you blocked (or who blocked you) has no visible profile: leave them out.
+      users: (participants as Row[]).filter((p) => p.profiles).map((p) => toUser(p.profiles)),
       runs: runs.map(toRun),
       entries: (entries as Row[]).map(toEntry),
       inviteCode: (invite as Row | null)?.code,
@@ -233,6 +242,7 @@ export class SupabaseRepository implements Repository {
           ends_at: window.endsAt ?? null,
           grace_ends_at: window.graceEndsAt ?? null,
           time_zone: input.timeZone,
+          start_mode: input.startMode,
         })
         .select('*')
         .single(),
@@ -438,6 +448,282 @@ export class SupabaseRepository implements Repository {
       this.db.removeChannel(channel);
     };
   }
+
+  // ---------------------------------------------------------------------------
+  // Friends
+  // ---------------------------------------------------------------------------
+
+  async getMyFriendCode() {
+    return check(await this.db.rpc('my_friend_code')) as string;
+  }
+
+  async newFriendCode() {
+    return check(await this.db.rpc('new_friend_code')) as string;
+  }
+
+  async sendFriendRequestByCode(code: string) {
+    return check(await this.db.rpc('send_friend_request', { friend_code: code.trim() })) as 'sent' | 'accepted';
+  }
+
+  async sendFriendRequestTo(userId: string) {
+    return check(await this.db.rpc('send_friend_request_to', { target: userId })) as 'sent' | 'accepted';
+  }
+
+  async respondToFriendRequest(userId: string, accept: boolean) {
+    check(await this.db.rpc('respond_to_friend_request', { requester: userId, accept }));
+  }
+
+  /** Your friendship rows, with the other person's id. */
+  private async friendships(me: string) {
+    const rows = check(
+      await this.db.from('friendships').select('*').or(`requester_id.eq.${me},addressee_id.eq.${me}`),
+    ) as Row[];
+    return rows.map((r) => ({
+      otherId: r.requester_id === me ? (r.addressee_id as string) : (r.requester_id as string),
+      sentByMe: r.requester_id === me,
+      status: r.status as string,
+      createdAt: r.created_at as string,
+    }));
+  }
+
+  private async profiles(ids: string[]): Promise<Map<string, User>> {
+    if (!ids.length) return new Map();
+    const rows = check(await this.db.from('profiles').select('*').in('id', ids)) as Row[];
+    return new Map(rows.map((r) => [r.id as string, toUser(r)]));
+  }
+
+  async listFriendRequests() {
+    const me = await this.myId();
+    const pending = (await this.friendships(me)).filter((f) => f.status === 'pending');
+    // A pending request doesn't make a profile visible, so names come from a function.
+    const names = pending.length ? ((check(await this.db.rpc('friend_request_profiles')) as Row[] | null) ?? []) : [];
+    const byId = new Map(names.map((r) => [r.user_id as string, r]));
+    const toPerson = (id: string): User => {
+      const r = byId.get(id);
+      return {
+        id,
+        displayName: r?.display_name ?? 'Runner',
+        avatarUrl: r?.avatar_url ?? undefined,
+        units: 'km',
+        timeZone: 'UTC',
+        createdAt: r?.created_at ?? '',
+      };
+    };
+    return {
+      incoming: pending.filter((f) => !f.sentByMe).map((f) => toPerson(f.otherId)),
+      outgoing: pending.filter((f) => f.sentByMe).map((f) => toPerson(f.otherId)),
+    };
+  }
+
+  async getPerson(userId: string) {
+    const me = await this.myId();
+    const [row, friendships, duels] = await Promise.all([
+      this.db.from('profiles').select('*').eq('id', userId).maybeSingle().then(check),
+      this.friendships(me),
+      userId === me ? Promise.resolve([]) : this.listDuelsWith(userId),
+    ]);
+    if (!row) throw new Error("This person isn't available.");
+    const f = friendships.find((x) => x.otherId === userId);
+    const relation: Relation =
+      userId === me
+        ? 'self'
+        : f?.status === 'accepted'
+          ? 'friend'
+          : f?.status === 'pending'
+            ? f.sentByMe
+              ? 'request_sent'
+              : 'request_received'
+            : 'none';
+    return { user: toUser(row), relation, duels };
+  }
+
+  async block(userId: string) {
+    check(await this.db.rpc('block_user', { target: userId }));
+  }
+
+  async unblock(userId: string) {
+    const me = await this.myId();
+    check(await this.db.from('blocks').delete().match({ blocker_id: me, blocked_id: userId }));
+  }
+
+  async listBlocked() {
+    const rows = (check(await this.db.rpc('list_blocked')) as Row[] | null) ?? [];
+    return rows.map((r) => ({ userId: r.user_id, displayName: r.display_name, blockedAt: r.blocked_at }));
+  }
+
+  async report(userId: string, reason: ReportReason, details?: string) {
+    const me = await this.myId();
+    check(
+      await this.db
+        .from('reports')
+        .insert({ reporter_id: me, reported_id: userId, reason, details: details?.trim() || null }),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Messages tab
+  // ---------------------------------------------------------------------------
+
+  async listConversations() {
+    const me = await this.myId();
+    const [friendships, dmRows, memberships] = await Promise.all([
+      this.friendships(me),
+      this.db
+        .from('direct_messages')
+        .select('*')
+        .or(`sender_id.eq.${me},recipient_id.eq.${me}`)
+        .order('created_at', { ascending: false })
+        .limit(500)
+        .then(check) as Promise<Row[]>,
+      this.listMyChallenges(),
+    ]);
+
+    // Newest message per person.
+    const lastDm = new Map<string, DirectMessage>();
+    for (const r of dmRows) {
+      const m = toDirectMessage(r);
+      const other = m.senderId === me ? m.recipientId : m.senderId;
+      if (!lastDm.has(other)) lastDm.set(other, m);
+    }
+    const friends = friendships.filter((f) => f.status === 'accepted');
+    const friendIds = new Set(friends.map((f) => f.otherId));
+    const people = await this.profiles([...new Set([...friendIds, ...lastDm.keys()])]);
+
+    const out: Conversation[] = [];
+    for (const [id, user] of people) {
+      const last = lastDm.get(id);
+      const since = friends.find((f) => f.otherId === id)?.createdAt ?? user.createdAt;
+      out.push({ kind: 'direct', id, user, isFriend: friendIds.has(id), last, lastAt: last?.createdAt ?? since });
+    }
+
+    // Group chats; a 1v1's chat is the one-to-one chat above.
+    const groups = memberships.filter((c) => c.kind !== 'duel');
+    if (groups.length) {
+      const msgRows = check(
+        await this.db
+          .from('challenge_messages')
+          .select('*, profiles(display_name)')
+          .in(
+            'challenge_id',
+            groups.map((c) => c.id),
+          )
+          .order('created_at', { ascending: false })
+          .limit(500),
+      ) as Row[];
+      for (const c of groups) {
+        const r = msgRows.find((m) => m.challenge_id === c.id);
+        out.push({
+          kind: 'challenge',
+          id: c.id,
+          challenge: c,
+          last: r ? toMessage(r) : undefined,
+          lastSenderName: r ? (r.user_id === me ? 'You' : (r.profiles?.display_name ?? undefined)) : undefined,
+          lastAt: r?.created_at ?? c.createdAt,
+        });
+      }
+    }
+    return out.sort((a, b) => b.lastAt.localeCompare(a.lastAt));
+  }
+
+  async listDirectMessages(userId: string) {
+    const me = await this.myId();
+    const rows = check(
+      await this.db
+        .from('direct_messages')
+        .select('*')
+        .or(`and(sender_id.eq.${me},recipient_id.eq.${userId}),and(sender_id.eq.${userId},recipient_id.eq.${me})`)
+        .order('created_at', { ascending: true })
+        .limit(500),
+    ) as Row[];
+    return rows.map(toDirectMessage);
+  }
+
+  async sendDirectMessage(userId: string, body: string) {
+    const me = await this.myId();
+    const text = body.trim();
+    if (!text) throw new Error('Write a message first.');
+    const { data, error } = await this.db
+      .from('direct_messages')
+      .insert({ sender_id: me, recipient_id: userId, body: text.slice(0, 1000) })
+      .select('*')
+      .single();
+    if (error) {
+      throw new Error(error.message.includes('row-level security') ? 'You can only message friends.' : error.message);
+    }
+    return toDirectMessage(data);
+  }
+
+  subscribeToDirectMessages(userId: string, onMessage: (message: DirectMessage) => void) {
+    // Realtime filters on one column, so listen for everything sent to me and keep this person's.
+    // My own messages are added by the screen when they're sent.
+    let channel: ReturnType<SupabaseClient['channel']> | null = null;
+    let closed = false;
+    this.myId().then((me) => {
+      if (closed) return;
+      channel = this.db
+        .channel(`dm:${me}:${userId}`)
+        .on(
+          'postgres_changes',
+          { event: 'INSERT', schema: 'public', table: 'direct_messages', filter: `recipient_id=eq.${me}` },
+          (payload) => {
+            const m = toDirectMessage(payload.new as Row);
+            if (m.senderId === userId) onMessage(m);
+          },
+        )
+        .subscribe();
+    });
+    return () => {
+      closed = true;
+      if (channel) this.db.removeChannel(channel);
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // 1v1 challenges
+  // ---------------------------------------------------------------------------
+
+  async createDuel(opponentId: string, input: NewChallengeInput) {
+    const window = initialWindow(input.startMode, input.duration, new Date(), input.startsAt);
+    const id = check(
+      await this.db.rpc('create_duel', {
+        p_opponent: opponentId,
+        p_title: input.title,
+        p_description: input.description ?? null,
+        p_format: input.format,
+        p_rules: input.rules,
+        p_duration: input.duration,
+        p_start_mode: input.startMode,
+        p_starts_at: window.startsAt ?? null,
+        p_ends_at: window.endsAt ?? null,
+        p_grace_ends_at: window.graceEndsAt ?? null,
+        p_time_zone: input.timeZone,
+      }),
+    ) as string;
+    const row = check(await this.db.from('challenges').select('*').eq('id', id).single());
+    return toChallenge(row);
+  }
+
+  async respondToDuel(challengeId: string, accept: boolean) {
+    check(await this.db.rpc('respond_to_duel', { challenge: challengeId, accept }));
+  }
+
+  async cancelDuel(challengeId: string) {
+    check(await this.db.rpc('cancel_duel', { challenge: challengeId }));
+  }
+
+  async listDuelsWith(userId: string) {
+    const me = await this.myId();
+    const rows = check(
+      await this.db
+        .from('challenges')
+        .select('id')
+        .eq('kind', 'duel')
+        .or(`and(creator_id.eq.${me},opponent_id.eq.${userId}),and(creator_id.eq.${userId},opponent_id.eq.${me})`)
+        .order('created_at', { ascending: false })
+        .limit(50),
+    ) as Row[];
+    return Promise.all(rows.map((r) => this.getChallenge(r.id)));
+  }
 }
 
 const toMessage = (r: Row): ChatMessage => ({
@@ -461,5 +747,15 @@ const toComment = (r: Row): Comment => ({
   runId: r.run_id,
   userId: r.user_id,
   body: r.body,
+  createdAt: r.created_at,
+});
+
+const toDirectMessage = (r: Row): DirectMessage => ({
+  id: r.id,
+  senderId: r.sender_id,
+  recipientId: r.recipient_id,
+  kind: r.kind,
+  body: r.body,
+  challengeId: r.challenge_id ?? undefined,
   createdAt: r.created_at,
 });

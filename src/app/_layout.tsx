@@ -39,6 +39,10 @@ function RootStack() {
         <Stack.Screen name="challenge/[id]" options={{ title: 'Challenge' }} />
         <Stack.Screen name="challenge/chat/[id]" options={{ title: 'Chat' }} />
         <Stack.Screen name="run/[id]" options={{ title: 'Run' }} />
+        <Stack.Screen name="chat/[id]" options={{ title: '' }} />
+        <Stack.Screen name="user/[id]" options={{ title: '' }} />
+        <Stack.Screen name="user/report/[id]" options={{ title: 'Report', presentation: 'modal' }} />
+        <Stack.Screen name="friends" options={{ title: 'Add friends' }} />
       </Stack.Protected>
       <Stack.Protected guard={!me}>
         <Stack.Screen name="sign-in" options={{ headerShown: false }} />
