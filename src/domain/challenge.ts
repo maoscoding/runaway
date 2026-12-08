@@ -108,6 +108,7 @@ export function windowFor(startsAt: string, duration: ChallengeDuration | null) 
 /**
  * The window a new challenge gets from its start option.
  * manual: no start yet; the creator presses Start later (then windowFor(now) applies).
+ * on_accept (1v1 only): no start yet; it starts when the opponent accepts.
  */
 export function initialWindow(
   startMode: StartMode,
@@ -115,7 +116,8 @@ export function initialWindow(
   now: Date,
   scheduledAt?: string,
 ): { startsAt?: string; endsAt?: string; graceEndsAt?: string } {
-  if (startMode === 'manual') return {};
+  // Starts later: when the creator presses Start, or when the opponent accepts a 1v1.
+  if (startMode === 'manual' || startMode === 'on_accept') return {};
   if (startMode === 'scheduled') {
     if (!scheduledAt || Number.isNaN(Date.parse(scheduledAt))) throw new Error('Pick a start date and time.');
     if (Date.parse(scheduledAt) <= now.getTime()) throw new Error('Pick a start time in the future.');

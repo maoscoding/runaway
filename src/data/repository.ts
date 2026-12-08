@@ -7,10 +7,13 @@ import type {
   ChallengeRules,
   ChatMessage,
   Comment,
+  DirectMessage,
   Mood,
   Participant,
   Reaction,
   ReactionEmoji,
+  Relation,
+  ReportReason,
   Run,
   StartMode,
   User,
@@ -68,6 +71,48 @@ export interface InvitePreview {
   participantCount: number;
 }
 
+/** Someone's info page: who they are, how you're connected, and your 1v1s with them (newest first). */
+export interface PersonDetail {
+  user: User;
+  relation: Relation;
+  duels: ChallengeDetail[];
+}
+
+/** One row in the Messages tab: a one-to-one chat with a friend, or a challenge's group chat. */
+export type Conversation =
+  | {
+      kind: 'direct';
+      /** The other person's id. */
+      id: string;
+      user: User;
+      isFriend: boolean;
+      last?: DirectMessage;
+      /** The last message's time, or when you became friends. Newest first in the list. */
+      lastAt: string;
+    }
+  | {
+      kind: 'challenge';
+      /** The challenge's id. */
+      id: string;
+      challenge: Challenge;
+      last?: ChatMessage;
+      lastSenderName?: string;
+      lastAt: string;
+    };
+
+export interface FriendRequests {
+  /** People who asked to be your friend. */
+  incoming: User[];
+  /** People you asked, who haven't answered yet. */
+  outgoing: User[];
+}
+
+export interface BlockedPerson {
+  userId: string;
+  displayName: string;
+  blockedAt: string;
+}
+
 /**
  * Everything the screens need from a backend. There are two implementations:
  * DemoRepository (in memory, sample friends, works offline in Expo Go) and
@@ -112,4 +157,36 @@ export interface Repository {
   sendMessage(challengeId: string, body: string): Promise<ChatMessage>;
   /** Calls onMessage for each new message from anyone. Returns an unsubscribe function. */
   subscribeToMessages(challengeId: string, onMessage: (message: ChatMessage) => void): () => void;
+
+  // Friends. A friend code is letters and numbers, case sensitive; a new one replaces the old.
+  getMyFriendCode(): Promise<string>;
+  newFriendCode(): Promise<string>;
+  /** "accepted" when they had already sent you a request, so you're now friends. */
+  sendFriendRequestByCode(code: string): Promise<'sent' | 'accepted'>;
+  /** "Add friend" on the page of someone you share a challenge with. */
+  sendFriendRequestTo(userId: string): Promise<'sent' | 'accepted'>;
+  respondToFriendRequest(userId: string, accept: boolean): Promise<void>;
+  listFriendRequests(): Promise<FriendRequests>;
+  getPerson(userId: string): Promise<PersonDetail>;
+  /** Ends the friendship and hides you from each other everywhere. */
+  block(userId: string): Promise<void>;
+  unblock(userId: string): Promise<void>;
+  listBlocked(): Promise<BlockedPerson[]>;
+  report(userId: string, reason: ReportReason, details?: string): Promise<void>;
+
+  // Messages tab
+  listConversations(): Promise<Conversation[]>;
+  /** One-to-one chat with a friend, oldest first. */
+  listDirectMessages(userId: string): Promise<DirectMessage[]>;
+  sendDirectMessage(userId: string, body: string): Promise<DirectMessage>;
+  /** Calls onMessage for each new message between you and this person. Returns an unsubscribe function. */
+  subscribeToDirectMessages(userId: string, onMessage: (message: DirectMessage) => void): () => void;
+
+  // 1v1 challenges, sent as a card in the chat
+  createDuel(opponentId: string, input: NewChallengeInput): Promise<Challenge>;
+  respondToDuel(challengeId: string, accept: boolean): Promise<void>;
+  /** The sender takes back an invite that hasn't been answered. */
+  cancelDuel(challengeId: string): Promise<void>;
+  /** Every 1v1 between you and this person, newest first. */
+  listDuelsWith(userId: string): Promise<ChallengeDetail[]>;
 }

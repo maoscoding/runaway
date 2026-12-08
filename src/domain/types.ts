@@ -24,8 +24,17 @@ export type ChallengeFormat = 'race_to' | 'most_distance' | 'most_activities';
  */
 export type ChallengeStatus = 'not_started' | 'scheduled' | 'live' | 'provisional' | 'final';
 
-/** How a new challenge starts: right away, by the creator pressing Start, or at a set date and time. */
-export type StartMode = 'now' | 'manual' | 'scheduled';
+/**
+ * How a new challenge starts: right away, by the creator pressing Start, at a set date and time,
+ * or (1v1 only) as soon as the opponent accepts.
+ */
+export type StartMode = 'now' | 'manual' | 'scheduled' | 'on_accept';
+
+/** group: joined with an invite code. duel: a 1v1 sent to a friend in a chat. */
+export type ChallengeKind = 'group' | 'duel';
+
+/** Where a 1v1 invite stands. "expired" is worked out by duelInviteState(), never stored. */
+export type DuelInviteStatus = 'pending' | 'accepted' | 'declined' | 'cancelled';
 
 /** How long a challenge runs once it starts. null on a challenge means no time limit (Race to Distance only). */
 export interface ChallengeDuration {
@@ -113,6 +122,13 @@ export interface Challenge {
   visibility: 'private' | 'group';
   rematchOf?: string;
   createdAt: string;
+  kind: ChallengeKind;
+  /** 1v1 only: the friend it was sent to. */
+  opponentId?: string;
+  /** 1v1 only. */
+  inviteStatus?: DuelInviteStatus;
+  /** The start option it was made with (unset on older challenges). */
+  startMode?: StartMode;
 }
 
 export interface Participant {
@@ -167,3 +183,36 @@ export interface ChatMessage {
   body: string;
   createdAt: string;
 }
+
+/**
+ * A one-to-one message between friends.
+ * text: a normal message. duel_invite: a 1v1 challenge card (body is its title).
+ * duel_update: the answer to an invite; body is "accepted", "declined" or "cancelled".
+ */
+export interface DirectMessage {
+  id: string;
+  senderId: string;
+  recipientId: string;
+  kind: 'text' | 'duel_invite' | 'duel_update';
+  body: string;
+  challengeId?: string;
+  createdAt: string;
+}
+
+/** How you're connected to someone. */
+export type Relation = 'self' | 'friend' | 'request_received' | 'request_sent' | 'none';
+
+export const REPORT_REASONS = [
+  'Dangerous, violent or graphic content',
+  'Harassment or bullying',
+  'Hateful content',
+  'Impersonation, scam or spam',
+  'Fake runs or cheating',
+  'Misleading information',
+  'Sexual content or nudity',
+  'Sexual content involving minors',
+  'Suicide, self-harm or eating disorders',
+  'Something else',
+] as const;
+
+export type ReportReason = (typeof REPORT_REASONS)[number];

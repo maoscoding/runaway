@@ -12,6 +12,7 @@ The product concept doc (Claude Doc "Run Rivals: product concept") is the source
 | Database: tables from the data model, members-only row level security, invite join and start functions, members-only challenge chat, photo storage, realtime | `supabase/migrations/` | Written; apply with `supabase/setup.sql` |
 | Data layer: one `Repository` interface with a demo backend (sample friends, in memory) and a Supabase backend | `src/data/` | Built |
 | Screens: feed, challenges list, create challenge, challenge leaderboard and results with Rematch, manual run logging with photos and links, run detail with reactions and comments, profile with units and connections, invite landing, email sign-in | `src/app/` | Built |
+| Social: Messages tab (one-to-one and challenge group chats, newest first), friend codes (copy, paste, replace), friend requests, info page with 1v1 score, 1v1 challenges sent as chat cards (accept, decline, expire, "Copy last settings"), report and block | `src/app/(tabs)/messages.tsx`, `src/app/chat/`, `src/app/user/`, `src/app/friends.tsx`, `src/domain/duel.ts` | Built and tested |
 | Apple Health and Garmin Connect sync (optional, secondary) | `src/integrations/` | Interface only, see below |
 
 Decisions baked in:
