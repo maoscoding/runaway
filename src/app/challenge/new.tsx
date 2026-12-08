@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Switch, View } from 'react-native';
 
@@ -16,9 +16,18 @@ import {
   durationLabel,
   parseCustomDuration,
 } from '@/domain/challenge';
+import {
+  DEFAULT_SETTINGS,
+  START_MODE_LABELS,
+  duelState,
+  isDuelOpen,
+  sameSettings,
+  settingsFromChallenge,
+  type ChallengeSettings,
+} from '@/domain/duel';
 import type { ActivityType, ChallengeDuration, ChallengeFormat, StartMode } from '@/domain/types';
 import { formatDistance, parseDistance, unitLabel } from '@/domain/units';
-import { useAppData } from '@/data';
+import { useAppData, useQuery } from '@/data';
 import { useTheme } from '@/hooks/use-theme';
 
 const FORMATS = Object.keys(FORMAT_INFO) as ChallengeFormat[];
@@ -38,15 +47,18 @@ const CUSTOM_UNIT_CHIPS: { value: 'hours' | 'days'; label: string }[] = [
   { value: 'hours', label: 'Hours' },
   { value: 'days', label: 'Days' },
 ];
-const START_CHIPS: { value: StartMode; label: string }[] = [
-  { value: 'now', label: 'Start now' },
-  { value: 'manual', label: 'Start later' },
-  { value: 'scheduled', label: 'Pick a time' },
-];
+const GROUP_START_MODES: StartMode[] = ['now', 'manual', 'scheduled'];
+const DUEL_START_MODES: StartMode[] = ['on_accept', 'now', 'manual', 'scheduled'];
 const START_HINTS: Record<StartMode, string> = {
   now: 'The challenge starts as soon as you create it.',
   manual: 'Invite people first, then press Start on the challenge when everyone is in.',
   scheduled: 'The challenge starts on its own at this time.',
+  on_accept: 'The challenge starts the moment they accept.',
+};
+const DUEL_START_HINTS: Partial<Record<StartMode, string>> = {
+  now: 'The clock starts as soon as you send it. Their runs count once they accept.',
+  manual: 'Once they accept, press Start on the challenge when you are both ready.',
+  scheduled: "Starts on its own at this time. If they haven't accepted by then, the invite expires.",
 };
 
 /** Tomorrow at 07:00 local time: a sensible first suggestion for "Pick a time". */
@@ -57,32 +69,81 @@ function defaultScheduledStart(): Date {
   return d;
 }
 
-/** Create a challenge: details, format, duration, start, rules. */
+/**
+ * Create a challenge: details, format, duration, start, rules.
+ * With an `opponent`, it's a 1v1 sent to that friend's chat, and "Copy last settings" can fill in
+ * the settings from your last 1v1 with them.
+ */
 export default function NewChallenge() {
+  const { opponent } = useLocalSearchParams<{ opponent?: string }>();
+  const isDuel = !!opponent;
   const { me, repo, invalidate } = useAppData();
   const theme = useTheme();
   const units = me?.units ?? 'km';
 
+  const person = useQuery((r) => (opponent ? r.getPerson(opponent) : Promise.resolve(null)), [opponent]);
+  const lastDuel = person.data?.duels[0]?.challenge;
+  const lastSettings = lastDuel ? settingsFromChallenge(lastDuel, units) : undefined;
+
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [format, setFormat] = useState<ChallengeFormat>('most_distance');
-  const [target, setTarget] = useState('100');
-  const [cutoffKey, setCutoffKey] = useState('none');
-  const [customAmount, setCustomAmount] = useState('21');
-  const [customUnit, setCustomUnit] = useState<'hours' | 'days'>('days');
-  const [durationKey, setDurationKey] = useState('7d');
-  const [startMode, setStartMode] = useState<StartMode>('now');
+  const [settings, setSettings] = useState<ChallengeSettings>(() =>
+    isDuel ? { ...DEFAULT_SETTINGS, startMode: 'on_accept' } : DEFAULT_SETTINGS,
+  );
   const [scheduledAt, setScheduledAt] = useState(defaultScheduledStart);
-  const [minRun, setMinRun] = useState('1');
-  const [activities, setActivities] = useState<ActivityType[]>(defaultRules('most_distance').activityTypes);
-  const [requireStravaLink, setRequireStravaLink] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // "Copy last settings" starts on: fill the form in from the last 1v1 once it has loaded.
+  // (Adjusting state while rendering, React's recommended alternative to an effect here.)
+  const [appliedLastId, setAppliedLastId] = useState<string | undefined>();
+  if (lastDuel && lastSettings && appliedLastId !== lastDuel.id) {
+    setAppliedLastId(lastDuel.id);
+    setSettings(lastSettings);
+  }
+
+  // On exactly when the form matches the last challenge: any change turns it off,
+  // and changing things back by hand turns it on again.
+  const copyOn = !!lastSettings && sameSettings(settings, lastSettings);
+
+  const set =
+    <K extends keyof ChallengeSettings>(key: K) =>
+    (value: ChallengeSettings[K]) =>
+      setSettings((s) => ({ ...s, [key]: value }));
+  const {
+    format,
+    target,
+    cutoffKey,
+    customAmount,
+    customUnit,
+    durationKey,
+    startMode,
+    minRun,
+    activities,
+    requireStravaLink,
+  } = settings;
+  const setFormat = set('format');
+  const setTarget = set('target');
+  const setCutoffKey = set('cutoffKey');
+  const setCustomAmount = set('customAmount');
+  const setCustomUnit = set('customUnit');
+  const setDurationKey = set('durationKey');
+  const setStartMode = set('startMode');
+  const setMinRun = set('minRun');
+  const setRequireStravaLink = set('requireStravaLink');
+  const startChips = (isDuel ? DUEL_START_MODES : GROUP_START_MODES).map((value) => ({
+    value,
+    label: START_MODE_LABELS[value],
+  }));
+  const opponentName = person.data?.user.displayName;
 
   const isRace = format === 'race_to';
 
   const toggleActivity = (a: ActivityType) =>
-    setActivities((list) => (list.includes(a) ? list.filter((x) => x !== a) : [...list, a]));
+    setSettings((s) => ({
+      ...s,
+      activities: s.activities.includes(a) ? s.activities.filter((x) => x !== a) : [...s.activities, a],
+    }));
 
   /** The chosen duration, or an error message. null means no time limit. */
   const key = isRace ? cutoffKey : durationKey;
@@ -122,7 +183,7 @@ export default function NewChallenge() {
     setBusy(true);
     setError(null);
     try {
-      const challenge = await repo.createChallenge({
+      const input = {
         title: title.trim() || autoTitle,
         description: description.trim() || undefined,
         format,
@@ -137,7 +198,18 @@ export default function NewChallenge() {
         startMode,
         startsAt: startMode === 'scheduled' ? scheduledAt.toISOString() : undefined,
         timeZone: me?.timeZone ?? 'UTC',
-      });
+      };
+      if (opponent) {
+        if (person.data?.duels.some((d) => isDuelOpen(duelState(d, me?.id ?? '')))) {
+          throw new Error('You already have a 1v1 with them. Finish that one first.');
+        }
+        await repo.createDuel(opponent, input);
+        invalidate();
+        // Back to your chat with them, where the invite now shows.
+        router.dismissTo({ pathname: '/chat/[id]', params: { id: opponent } });
+        return;
+      }
+      const challenge = await repo.createChallenge(input);
       invalidate();
       router.replace({ pathname: '/challenge/[id]', params: { id: challenge.id } });
     } catch (e) {
@@ -149,6 +221,26 @@ export default function NewChallenge() {
 
   return (
     <Screen>
+      {isDuel ? <Stack.Screen options={{ title: opponentName ? `Challenge ${opponentName}` : 'New 1v1' }} /> : null}
+      {lastSettings ? (
+        <Card style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.two }}>
+          <View style={{ flex: 1 }}>
+            <ThemedText type="smallBold">Copy last settings</ThemedText>
+            <ThemedText type="small" themeColor="textSecondary">
+              {copyOn
+                ? `Same settings as "${lastDuel!.title}". Change anything to turn this off.`
+                : 'Turn on to use the settings from your last challenge with them again.'}
+            </ThemedText>
+          </View>
+          <Switch
+            value={copyOn}
+            onValueChange={(on) => {
+              if (on) setSettings(lastSettings);
+            }}
+            accessibilityLabel="Copy last settings"
+          />
+        </Card>
+      ) : null}
       <SectionTitle>Details</SectionTitle>
       <Card>
         <Field
@@ -219,9 +311,9 @@ export default function NewChallenge() {
 
       <SectionTitle>Start</SectionTitle>
       <Card>
-        <Chips options={START_CHIPS} value={startMode} onChange={setStartMode} />
+        <Chips options={startChips} value={startMode} onChange={setStartMode} />
         <ThemedText type="small" themeColor="textSecondary">
-          {START_HINTS[startMode]}
+          {(isDuel && DUEL_START_HINTS[startMode]) || START_HINTS[startMode]}
         </ThemedText>
         {startMode === 'scheduled' ? (
           <StartTimePicker value={scheduledAt} onChange={setScheduledAt} minimumDate={new Date()} />
@@ -253,9 +345,16 @@ export default function NewChallenge() {
 
       <ErrorText error={error} />
       <Button
-        title={startMode === 'now' ? 'Create, start and invite' : 'Create and invite'}
+        title={
+          isDuel
+            ? `Send to ${opponentName ?? 'your friend'}`
+            : startMode === 'now'
+              ? 'Create, start and invite'
+              : 'Create and invite'
+        }
         onPress={submit}
         loading={busy}
+        disabled={isDuel && person.loading && !person.data}
       />
     </Screen>
   );

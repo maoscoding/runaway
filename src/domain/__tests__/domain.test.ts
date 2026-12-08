@@ -38,6 +38,7 @@ function challenge(format: ChallengeFormat, overrides: Partial<Challenge> = {}):
     graceEndsAt: GRACE,
     timeZone: 'Europe/London',
     visibility: 'private',
+    kind: 'group',
     createdAt: START,
     ...overrides,
   };

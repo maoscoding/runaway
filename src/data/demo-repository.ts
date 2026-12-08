@@ -1,9 +1,30 @@
 import { canStartNow, defaultRules, eligibility, initialWindow, rematchWindow, windowFor } from '@/domain/challenge';
-import type { Challenge, ChallengeEntry, ChatMessage, Comment, Participant, Reaction, Run, User } from '@/domain/types';
+import { duelInviteState, duelState, isDuelOpen } from '@/domain/duel';
+import type {
+  Challenge,
+  ChallengeEntry,
+  ChatMessage,
+  Comment,
+  DirectMessage,
+  Participant,
+  Reaction,
+  Relation,
+  ReportReason,
+  Run,
+  User,
+} from '@/domain/types';
 import { DEFAULT_UNITS } from '@/domain/units';
 
 import { buildManualRun } from './build-run';
-import type { ChallengeDetail, FeedItem, NewChallengeInput, NewRunInput, Repository } from './repository';
+import type {
+  BlockedPerson,
+  ChallengeDetail,
+  Conversation,
+  FeedItem,
+  NewChallengeInput,
+  NewRunInput,
+  Repository,
+} from './repository';
 
 const DAY = 24 * 3600 * 1000;
 
@@ -26,6 +47,12 @@ export class DemoRepository implements Repository {
   private invites = new Map<string, string>();
   private messages: ChatMessage[] = [];
   private messageListeners = new Map<string, Set<(m: ChatMessage) => void>>();
+  private friendships: { from: string; to: string; status: 'pending' | 'accepted'; createdAt: string }[] = [];
+  private friendCodes = new Map<string, string>();
+  private blocks: { blocker: string; blocked: string; at: string }[] = [];
+  private reports: { from: string; about: string; reason: ReportReason; details?: string }[] = [];
+  private directMessages: DirectMessage[] = [];
+  private dmListeners = new Set<(m: DirectMessage) => void>();
   private seq = 0;
 
   constructor(now: Date = new Date()) {
@@ -155,6 +182,104 @@ export class DemoRepository implements Repository {
       emoji: 'fire',
       createdAt: now.toISOString(),
     });
+    this.seedSocial(now, tz);
+  }
+
+  /** Friends with Sam and Priya, a request from Tom, a 2–1 record against Sam, and an invite from Priya. */
+  private seedSocial(now: Date, tz: string) {
+    const t = now.getTime();
+    const ago = (days: number) => new Date(t - days * DAY).toISOString();
+    for (const u of this.users) this.friendCodes.set(u.id, randomFriendCode());
+    this.friendships.push(
+      { from: 'sam', to: 'me', status: 'accepted', createdAt: ago(50) },
+      { from: 'me', to: 'priya', status: 'accepted', createdAt: ago(40) },
+      { from: 'tom', to: 'me', status: 'pending', createdAt: ago(0.2) },
+    );
+
+    // Finished 1v1s with Sam: you won two, Sam won one.
+    const past: [number, number, number][] = [
+      [40, 12_000, 9_000],
+      [25, 8_000, 15_000],
+      [12, 21_000, 20_500],
+    ];
+    for (const [daysAgo, mine, sams] of past) {
+      const startsAt = ago(daysAgo);
+      const duel = this.addChallenge(
+        {
+          title: 'Week of pain',
+          format: 'most_distance',
+          rules: defaultRules('most_distance'),
+          duration: { unit: 'days', count: 7 },
+          startMode: 'on_accept',
+          timeZone: tz,
+        },
+        'me',
+        startsAt,
+        windowFor(startsAt, { unit: 'days', count: 7 }),
+        { opponentId: 'sam', inviteStatus: 'accepted' },
+      );
+      for (const [userId, distanceM] of [
+        ['me', mine],
+        ['sam', sams],
+      ] as const) {
+        this.participants.push({ challengeId: duel.id, userId, joinedAt: startsAt, status: 'active' });
+        const runStart = new Date(Date.parse(startsAt) + 2 * DAY).toISOString();
+        this.runs.push({
+          id: this.id('run'),
+          userId,
+          source: 'manual',
+          activityType: 'run',
+          startTime: runStart,
+          durationS: Math.round((distanceM / 1000) * 330),
+          distanceM,
+          trustLevel: 'manual',
+          hasRoute: false,
+          attachments: [],
+          createdAt: runStart,
+        });
+      }
+    }
+    const dms: [string, string, number, string][] = [
+      ['sam', 'me', 1.2, 'Rematch? I want my revenge'],
+      ['me', 'sam', 1.1, 'Any time. Bring your legs'],
+      ['priya', 'me', 0.3, 'Fancy a quick one?'],
+    ];
+    for (const [from, to, daysAgo, body] of dms) {
+      this.directMessages.push({
+        id: this.id('dm'),
+        senderId: from,
+        recipientId: to,
+        kind: 'text',
+        body,
+        createdAt: ago(daysAgo),
+      });
+    }
+
+    // Priya has sent you a 1v1 that starts when you accept.
+    const invite = this.addChallenge(
+      {
+        title: 'Race to 20 km',
+        format: 'race_to',
+        rules: { ...defaultRules('race_to'), targetM: 20_000 },
+        duration: { unit: 'days', count: 7 },
+        startMode: 'on_accept',
+        timeZone: tz,
+      },
+      'priya',
+      ago(0.25),
+      {},
+      { opponentId: 'me', inviteStatus: 'pending' },
+    );
+    this.participants.push({ challengeId: invite.id, userId: 'priya', joinedAt: ago(0.25), status: 'active' });
+    this.directMessages.push({
+      id: this.id('dm'),
+      senderId: 'priya',
+      recipientId: 'me',
+      kind: 'duel_invite',
+      body: invite.title,
+      challengeId: invite.id,
+      createdAt: ago(0.25),
+    });
   }
 
   private addChallenge(
@@ -162,6 +287,7 @@ export class DemoRepository implements Repository {
     creatorId: string,
     createdAt: string,
     window: { startsAt?: string; endsAt?: string; graceEndsAt?: string },
+    duel?: Pick<Challenge, 'opponentId' | 'inviteStatus'>,
   ): Challenge {
     const challenge: Challenge = {
       id: this.id('ch'),
@@ -175,9 +301,13 @@ export class DemoRepository implements Repository {
       timeZone: input.timeZone,
       visibility: 'private',
       createdAt,
+      kind: duel ? 'duel' : 'group',
+      startMode: input.startMode,
+      ...duel,
     };
     this.challenges.push(challenge);
-    this.invites.set(Math.random().toString(36).slice(2, 10), challenge.id);
+    // 1v1s are sent in a chat, so they have no invite code.
+    if (!duel) this.invites.set(Math.random().toString(36).slice(2, 10), challenge.id);
     return challenge;
   }
 
@@ -245,7 +375,7 @@ export class DemoRepository implements Repository {
     return {
       challenge,
       participants,
-      users: this.users.filter((u) => userIds.has(u.id)),
+      users: this.users.filter((u) => userIds.has(u.id) && !this.isBlocked(this.meId, u.id)),
       runs: this.runs.filter((r) => userIds.has(r.userId)),
       entries: this.entries.filter((e) => e.challengeId === id),
       inviteCode,
@@ -272,6 +402,9 @@ export class DemoRepository implements Repository {
     );
     if (challenge.creatorId !== this.meId) throw new Error('Only the person who made the challenge can start it.');
     if (!canStartNow(challenge)) throw new Error('This challenge has already started.');
+    if (challenge.kind === 'duel' && challenge.inviteStatus !== 'accepted') {
+      throw new Error('Wait for your opponent to accept first.');
+    }
     Object.assign(challenge, windowFor(new Date().toISOString(), challenge.duration));
     return challenge;
   }
@@ -395,7 +528,7 @@ export class DemoRepository implements Repository {
   async listMessages(challengeId: string) {
     if (!this.isMember(challengeId)) throw new Error('Only people in this challenge can see its chat.');
     return this.messages
-      .filter((m) => m.challengeId === challengeId)
+      .filter((m) => m.challengeId === challengeId && !this.isBlocked(this.meId, m.userId))
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
@@ -423,4 +556,284 @@ export class DemoRepository implements Repository {
       set.delete(onMessage);
     };
   }
+
+  // ---------------------------------------------------------------------------
+  // Friends
+  // ---------------------------------------------------------------------------
+
+  private isBlocked(a: string, b: string) {
+    return this.blocks.some((x) => (x.blocker === a && x.blocked === b) || (x.blocker === b && x.blocked === a));
+  }
+
+  private friendship(a: string, b: string) {
+    return this.friendships.find((f) => (f.from === a && f.to === b) || (f.from === b && f.to === a));
+  }
+
+  private areFriends(a: string, b: string) {
+    return this.friendship(a, b)?.status === 'accepted';
+  }
+
+  private relationTo(userId: string): Relation {
+    if (userId === this.meId) return 'self';
+    const f = this.friendship(this.meId, userId);
+    if (!f) return 'none';
+    if (f.status === 'accepted') return 'friend';
+    return f.from === this.meId ? 'request_sent' : 'request_received';
+  }
+
+  async getMyFriendCode() {
+    let code = this.friendCodes.get(this.meId);
+    if (!code) this.friendCodes.set(this.meId, (code = randomFriendCode()));
+    return code;
+  }
+
+  async newFriendCode() {
+    const code = randomFriendCode();
+    this.friendCodes.set(this.meId, code);
+    return code;
+  }
+
+  private requestFriend(target: string): 'sent' | 'accepted' {
+    if (target === this.meId) throw new Error("That's your own code.");
+    const f = this.friendship(this.meId, target);
+    if (f?.status === 'accepted') throw new Error("You're already friends.");
+    if (f && f.from === target) {
+      f.status = 'accepted';
+      return 'accepted';
+    }
+    if (!f)
+      this.friendships.push({ from: this.meId, to: target, status: 'pending', createdAt: new Date().toISOString() });
+    return 'sent';
+  }
+
+  async sendFriendRequestByCode(code: string) {
+    const target = [...this.friendCodes.entries()].find(([, c]) => c === code.trim())?.[0];
+    if (!target || this.isBlocked(this.meId, target)) {
+      throw new Error('No one has that friend code. Codes are case sensitive.');
+    }
+    return this.requestFriend(target);
+  }
+
+  async sendFriendRequestTo(userId: string) {
+    if (this.isBlocked(this.meId, userId)) throw new Error("You can't add this person.");
+    return this.requestFriend(userId);
+  }
+
+  async respondToFriendRequest(userId: string, accept: boolean) {
+    const i = this.friendships.findIndex((f) => f.from === userId && f.to === this.meId && f.status === 'pending');
+    if (i < 0) throw new Error('That friend request is no longer open.');
+    if (accept) this.friendships[i].status = 'accepted';
+    else this.friendships.splice(i, 1);
+  }
+
+  async listFriendRequests() {
+    const pending = this.friendships.filter(
+      (f) => f.status === 'pending' && (f.from === this.meId || f.to === this.meId),
+    );
+    return {
+      incoming: pending.filter((f) => f.to === this.meId).map((f) => this.user(f.from)),
+      outgoing: pending.filter((f) => f.from === this.meId).map((f) => this.user(f.to)),
+    };
+  }
+
+  async getPerson(userId: string) {
+    const user = this.users.find((u) => u.id === userId);
+    if (!user || this.isBlocked(this.meId, userId)) throw new Error("This person isn't available.");
+    return {
+      user,
+      relation: this.relationTo(userId),
+      duels: userId === this.meId ? [] : await this.listDuelsWith(userId),
+    };
+  }
+
+  async block(userId: string) {
+    if (userId === this.meId) throw new Error("You can't block yourself.");
+    if (!this.isBlocked(this.meId, userId)) {
+      this.blocks.push({ blocker: this.meId, blocked: userId, at: new Date().toISOString() });
+    }
+    this.friendships = this.friendships.filter((f) => f !== this.friendship(this.meId, userId));
+    for (const c of this.challenges) {
+      const pair = [c.creatorId, c.opponentId];
+      if (c.kind === 'duel' && c.inviteStatus === 'pending' && pair.includes(this.meId) && pair.includes(userId)) {
+        c.inviteStatus = 'cancelled';
+      }
+    }
+  }
+
+  async unblock(userId: string) {
+    this.blocks = this.blocks.filter((b) => !(b.blocker === this.meId && b.blocked === userId));
+  }
+
+  async listBlocked(): Promise<BlockedPerson[]> {
+    return this.blocks
+      .filter((b) => b.blocker === this.meId)
+      .map((b) => ({ userId: b.blocked, displayName: this.user(b.blocked).displayName, blockedAt: b.at }));
+  }
+
+  async report(userId: string, reason: ReportReason, details?: string) {
+    this.reports.push({ from: this.meId, about: userId, reason, details: details?.trim() || undefined });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Messages tab
+  // ---------------------------------------------------------------------------
+
+  private dmsWith(userId: string) {
+    return this.directMessages
+      .filter(
+        (m) =>
+          (m.senderId === this.meId && m.recipientId === userId) ||
+          (m.senderId === userId && m.recipientId === this.meId),
+      )
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  async listConversations() {
+    const out: Conversation[] = [];
+    for (const user of this.users) {
+      if (user.id === this.meId || this.isBlocked(this.meId, user.id)) continue;
+      const isFriend = this.areFriends(this.meId, user.id);
+      const last = this.dmsWith(user.id).at(-1);
+      if (!isFriend && !last) continue;
+      const since = this.friendship(this.meId, user.id)?.createdAt ?? user.createdAt;
+      out.push({ kind: 'direct', id: user.id, user, isFriend, last, lastAt: last?.createdAt ?? since });
+    }
+    for (const c of await this.listMyChallenges()) {
+      if (c.kind === 'duel' || !this.isMember(c.id)) continue;
+      const last = (await this.listMessages(c.id)).at(-1);
+      out.push({
+        kind: 'challenge',
+        id: c.id,
+        challenge: c,
+        last,
+        lastSenderName: last ? (last.userId === this.meId ? 'You' : this.user(last.userId).displayName) : undefined,
+        lastAt: last?.createdAt ?? c.createdAt,
+      });
+    }
+    return out.sort((a, b) => b.lastAt.localeCompare(a.lastAt));
+  }
+
+  async listDirectMessages(userId: string) {
+    if (this.isBlocked(this.meId, userId)) return [];
+    return this.dmsWith(userId);
+  }
+
+  private pushDm(message: Omit<DirectMessage, 'id' | 'createdAt'>): DirectMessage {
+    const m: DirectMessage = { ...message, id: this.id('dm'), createdAt: new Date().toISOString() };
+    this.directMessages.push(m);
+    this.dmListeners.forEach((fn) => fn(m));
+    return m;
+  }
+
+  async sendDirectMessage(userId: string, body: string) {
+    if (!this.areFriends(this.meId, userId)) throw new Error('You can only message friends.');
+    const text = body.trim();
+    if (!text) throw new Error('Write a message first.');
+    return this.pushDm({ senderId: this.meId, recipientId: userId, kind: 'text', body: text.slice(0, 1000) });
+  }
+
+  subscribeToDirectMessages(userId: string, onMessage: (message: DirectMessage) => void) {
+    // Like the real backend: only messages from the other person arrive here.
+    const fn = (m: DirectMessage) => {
+      if (m.senderId === userId && m.recipientId === this.meId) onMessage(m);
+    };
+    this.dmListeners.add(fn);
+    return () => {
+      this.dmListeners.delete(fn);
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // 1v1 challenges
+  // ---------------------------------------------------------------------------
+
+  async createDuel(opponentId: string, input: NewChallengeInput) {
+    if (!this.areFriends(this.meId, opponentId)) throw new Error('You can only challenge friends.');
+    const existing = await this.listDuelsWith(opponentId);
+    if (existing.some((d) => isDuelOpen(duelState(d, this.meId)))) {
+      throw new Error('You already have a 1v1 with them. Finish that one first.');
+    }
+    const now = new Date();
+    const window = initialWindow(input.startMode, input.duration, now, input.startsAt);
+    const challenge = this.addChallenge(input, this.meId, now.toISOString(), window, {
+      opponentId,
+      inviteStatus: 'pending',
+    });
+    this.participants.push({
+      challengeId: challenge.id,
+      userId: this.meId,
+      joinedAt: now.toISOString(),
+      status: 'active',
+    });
+    this.pushDm({
+      senderId: this.meId,
+      recipientId: opponentId,
+      kind: 'duel_invite',
+      body: challenge.title,
+      challengeId: challenge.id,
+    });
+    return challenge;
+  }
+
+  private duel(challengeId: string) {
+    return this.require(
+      this.challenges.find((c) => c.id === challengeId && c.kind === 'duel'),
+      'Challenge',
+    );
+  }
+
+  async respondToDuel(challengeId: string, accept: boolean) {
+    const c = this.duel(challengeId);
+    if (c.opponentId !== this.meId) throw new Error('Challenge not found');
+    const state = duelInviteState(c);
+    if (state === 'expired') throw new Error('This invite expired: its start time has passed.');
+    if (state !== 'pending') throw new Error('This challenge invite is no longer open.');
+    const now = new Date().toISOString();
+    if (accept) {
+      c.inviteStatus = 'accepted';
+      this.participants.push({ challengeId: c.id, userId: this.meId, joinedAt: now, status: 'active' });
+      if (c.startMode === 'on_accept') Object.assign(c, windowFor(now, c.duration));
+    } else {
+      c.inviteStatus = 'declined';
+    }
+    this.pushDm({
+      senderId: this.meId,
+      recipientId: c.creatorId,
+      kind: 'duel_update',
+      body: accept ? 'accepted' : 'declined',
+      challengeId: c.id,
+    });
+  }
+
+  async cancelDuel(challengeId: string) {
+    const c = this.duel(challengeId);
+    if (c.creatorId !== this.meId) throw new Error('Challenge not found');
+    if (c.inviteStatus !== 'pending') throw new Error('This challenge invite is no longer open.');
+    c.inviteStatus = 'cancelled';
+    this.pushDm({
+      senderId: this.meId,
+      recipientId: c.opponentId!,
+      kind: 'duel_update',
+      body: 'cancelled',
+      challengeId: c.id,
+    });
+  }
+
+  async listDuelsWith(userId: string) {
+    const pair = (c: Challenge) =>
+      (c.creatorId === this.meId && c.opponentId === userId) || (c.creatorId === userId && c.opponentId === this.meId);
+    const duels = this.challenges
+      .filter((c) => c.kind === 'duel' && pair(c))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return Promise.all(duels.map((c) => this.getChallenge(c.id)));
+  }
+}
+
+const FRIEND_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+
+/** Same shape as the server's codes: 8 letters and numbers, case sensitive. */
+function randomFriendCode(): string {
+  let code = '';
+  for (let i = 0; i < 8; i++) code += FRIEND_CODE_ALPHABET[Math.floor(Math.random() * FRIEND_CODE_ALPHABET.length)];
+  return code;
 }

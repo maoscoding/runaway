@@ -97,12 +97,19 @@ export function Button({
 }: {
   title: string;
   onPress: () => void;
-  variant?: 'primary' | 'secondary' | 'danger';
+  variant?: 'primary' | 'secondary' | 'danger' | 'success';
   disabled?: boolean;
   loading?: boolean;
 }) {
   const theme = useTheme();
-  const bg = variant === 'primary' ? theme.tint : variant === 'danger' ? theme.danger : theme.backgroundSelected;
+  const bg =
+    variant === 'primary'
+      ? theme.tint
+      : variant === 'danger'
+        ? theme.danger
+        : variant === 'success'
+          ? SUCCESS_FILL
+          : theme.backgroundSelected;
   const fg = variant === 'secondary' ? theme.text : theme.onTint;
   return (
     <PressableScale
@@ -120,6 +127,9 @@ export function Button({
     </PressableScale>
   );
 }
+
+/** Green that keeps white text readable in light and dark mode (e.g. Accept). */
+const SUCCESS_FILL = '#1E8E3E';
 
 export function Field({ label, hint, ...props }: TextInputProps & { label: string; hint?: string }) {
   const theme = useTheme();
