@@ -1,6 +1,7 @@
 import { Link } from 'expo-router';
-import { Alert, Pressable, View } from 'react-native';
+import { Alert, View } from 'react-native';
 
+import { PressableScale } from '@/components/pressable-scale';
 import { ThemedText } from '@/components/themed-text';
 import { Avatar, Button, Card, Chips, Loading, Screen, SectionTitle } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
@@ -45,12 +46,12 @@ export default function Profile() {
       <Card>
         {(runs ?? []).slice(0, 5).map((r) => (
           <Link key={r.id} href={{ pathname: '/run/[id]', params: { id: r.id } }} asChild>
-            <Pressable style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+            <PressableScale style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
               <ThemedText>{new Date(r.startTime).toLocaleDateString()}</ThemedText>
               <ThemedText>
                 {formatDistance(r.distanceM, me.units)} {TRUST_LABELS[r.trustLevel].badge}
               </ThemedText>
-            </Pressable>
+            </PressableScale>
           </Link>
         ))}
         {runs?.length === 0 ? <ThemedText themeColor="textSecondary">No runs logged yet.</ThemedText> : null}

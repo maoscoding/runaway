@@ -1,5 +1,5 @@
 import { Link } from 'expo-router';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import { Spacing } from '@/constants/theme';
 import { ACTIVITY_LABELS } from '@/domain/challenge';
@@ -8,6 +8,7 @@ import { TRUST_LABELS } from '@/domain/trust';
 import type { Reaction, ReactionEmoji, Run, Units, User } from '@/domain/types';
 import { formatDistance, formatDuration, formatPace } from '@/domain/units';
 
+import { PressableScale } from './pressable-scale';
 import { ThemedText } from './themed-text';
 import { Avatar, Card } from './ui';
 
@@ -53,7 +54,7 @@ export function RunCard({
   return (
     <Card>
       <Link href={{ pathname: '/run/[id]', params: { id: run.id } }} asChild>
-        <Pressable style={{ gap: Spacing.two }}>
+        <PressableScale pressedScale={0.98} style={{ gap: Spacing.two }}>
           <View style={styles.header}>
             <Avatar name={user.displayName} />
             <View style={{ flex: 1 }}>
@@ -83,7 +84,7 @@ export function RunCard({
               🔗 {l.previewTitle ?? LINK_LABELS[classifyLink(l.url)]}
             </ThemedText>
           ))}
-        </Pressable>
+        </PressableScale>
       </Link>
       <View style={styles.reactions}>
         {REACTIONS.map(({ emoji, glyph }) => {
@@ -91,8 +92,9 @@ export function RunCard({
           const mine = reactions.some((r) => r.emoji === emoji && r.userId === meId);
           if (!onReact && count === 0) return null;
           return (
-            <Pressable
+            <PressableScale
               key={emoji}
+              pressedScale={0.8}
               accessibilityLabel={`React ${emoji}`}
               onPress={() => onReact?.(emoji)}
               style={[styles.reaction, mine && styles.reactionMine]}>
@@ -100,7 +102,7 @@ export function RunCard({
                 {glyph}
                 {count ? ` ${count}` : ''}
               </ThemedText>
-            </Pressable>
+            </PressableScale>
           );
         })}
         {commentCount ? (

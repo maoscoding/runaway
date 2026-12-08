@@ -2,8 +2,9 @@ import { Image } from 'expo-image';
 import { useLocalSearchParams } from 'expo-router';
 import { openBrowserAsync } from 'expo-web-browser';
 import { useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { View } from 'react-native';
 
+import { PressableScale } from '@/components/pressable-scale';
 import { RunCard, relativeTime } from '@/components/run-card';
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, ErrorText, Field, Loading, Screen, SectionTitle } from '@/components/ui';
@@ -59,14 +60,14 @@ export default function RunScreen() {
       ) : null}
 
       {links.map((l) => (
-        <Pressable key={l.id} onPress={() => openBrowserAsync(l.url)}>
+        <PressableScale key={l.id} onPress={() => openBrowserAsync(l.url)}>
           <Card>
             <ThemedText type="smallBold">{l.previewTitle ?? LINK_LABELS[classifyLink(l.url)]}</ThemedText>
             <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
               {l.url}
             </ThemedText>
           </Card>
-        </Pressable>
+        </PressableScale>
       ))}
 
       <SectionTitle>Comments</SectionTitle>
