@@ -2,11 +2,16 @@ import { describe, expect, it } from 'vitest';
 
 import {
   canJoin,
+  canStartNow,
   challengeStatus,
+  countdownParts,
+  countdownTarget,
+  durationLabel,
   defaultRules,
   eligibility,
   endFor,
   initialWindow,
+  parseCustomDuration,
   rematchWindow,
   timeLeftLabel,
 } from '../challenge';
@@ -170,9 +175,9 @@ describe('eligibility', () => {
       return result.counts ? 'counts' : result.reason;
     };
     expect(reason(run('a', '2026-12-02T07:00:00Z', 5000))).toBe('strava_link_required');
-    expect(
-      reason(run('a', '2026-12-02T07:00:00Z', 5000, { attachments: [link('https://www.parkrun.org.uk/')] })),
-    ).toBe('strava_link_required');
+    expect(reason(run('a', '2026-12-02T07:00:00Z', 5000, { attachments: [link('https://www.parkrun.org.uk/')] }))).toBe(
+      'strava_link_required',
+    );
     // The stats aren't compared with Strava: any Strava activity link is enough.
     expect(
       reason(run('a', '2026-12-02T07:00:00Z', 5000, { attachments: [link('https://www.strava.com/activities/9')] })),
@@ -303,6 +308,33 @@ describe('lifecycle', () => {
     expect(endFor('2026-01-31T09:00:00Z', { unit: 'months', count: 1 })).toBe('2026-03-03T09:00:00.000Z');
     expect(endFor('2026-12-07T09:00:00Z', { unit: 'months', count: 1 })).toBe('2027-01-07T09:00:00.000Z');
     expect(endFor('2026-12-07T09:00:00Z', null)).toBeUndefined();
+  });
+
+  it('parses a custom duration in hours or days', () => {
+    expect(parseCustomDuration('48', 'hours')).toEqual({ unit: 'hours', count: 48 });
+    expect(parseCustomDuration(' 21 ', 'days')).toEqual({ unit: 'days', count: 21 });
+    expect(typeof parseCustomDuration('0', 'days')).toBe('string');
+    expect(typeof parseCustomDuration('1.5', 'days')).toBe('string');
+    expect(typeof parseCustomDuration('', 'hours')).toBe('string');
+    expect(typeof parseCustomDuration('366', 'days')).toBe('string');
+    expect(endFor('2026-12-07T09:00:00Z', { unit: 'hours', count: 36 })).toBe('2026-12-08T21:00:00.000Z');
+    expect(durationLabel({ unit: 'hours', count: 36 })).toBe('36 hours');
+  });
+
+  it('counts down to the start, then the end, and can start a scheduled challenge early', () => {
+    const c = challenge('most_distance');
+    expect(countdownTarget(c, new Date('2026-11-30T00:00:00Z'))).toEqual({ label: 'Starts in', at: START });
+    expect(canStartNow(c, new Date('2026-11-30T00:00:00Z'))).toBe(true);
+    expect(countdownTarget(c, new Date('2026-12-02T00:00:00Z'))).toEqual({ label: 'Ends in', at: END });
+    expect(canStartNow(c, new Date('2026-12-02T00:00:00Z'))).toBe(false);
+    expect(countdownTarget(c, new Date('2026-12-08T01:00:00Z'))).toBeNull();
+    expect(countdownParts(((2 * 24 + 3) * 3600 + 4 * 60 + 5) * 1000)).toEqual({
+      days: 2,
+      hours: 3,
+      minutes: 4,
+      seconds: 5,
+    });
+    expect(countdownParts(-5000)).toEqual({ days: 0, hours: 0, minutes: 0, seconds: 0 });
   });
 
   it('rematch keeps the duration', () => {

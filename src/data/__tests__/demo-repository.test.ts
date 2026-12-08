@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { challengeStatus } from '@/domain/challenge';
+import type { Participant } from '@/domain/types';
 
 import { DemoRepository } from '../demo-repository';
 
@@ -26,6 +27,37 @@ describe('demo mode', () => {
     const at = new Date(Date.now() + 3600_000).toISOString();
     const scheduled = await repo.createChallenge({ ...base, startMode: 'scheduled', startsAt: at });
     expect(challengeStatus(scheduled)).toBe('scheduled');
+    const early = await repo.startChallenge(scheduled.id);
+    expect(challengeStatus(early)).toBe('live');
+    expect(Date.parse(early.startsAt!)).toBeLessThanOrEqual(Date.now());
+  });
+
+  it('lets the creator remove people, who then cannot rejoin', async () => {
+    const repo = new DemoRepository();
+    const challenge = await repo.createChallenge({
+      title: 'Kick',
+      format: 'most_distance',
+      rules: { activityTypes: ['run'], minDistanceM: 0, requireStravaLink: false },
+      duration: { unit: 'hours', count: 48 },
+      startMode: 'now',
+      timeZone: 'UTC',
+    });
+    const me = (await repo.getChallenge(challenge.id)).participants[0].userId;
+    const internals = repo as unknown as { participants: Participant[]; meId: string };
+    internals.participants.push({
+      challengeId: challenge.id,
+      userId: 'friend',
+      joinedAt: challenge.createdAt,
+      status: 'active',
+    });
+    await expect(repo.removeParticipant(challenge.id, me)).rejects.toThrow();
+    await repo.removeParticipant(challenge.id, 'friend');
+    const after = await repo.getChallenge(challenge.id);
+    expect(after.participants.find((p) => p.userId === 'friend')?.status).toBe('removed');
+
+    internals.meId = 'friend';
+    await expect(repo.removeParticipant(challenge.id, me)).rejects.toThrow();
+    await expect(repo.joinByInvite(after.inviteCode!)).rejects.toThrow('removed');
   });
 
   it('keeps each challenge chat to its members', async () => {

@@ -44,7 +44,7 @@ export interface DurationOption {
   duration: ChallengeDuration | null;
 }
 
-/** Race to Distance: a cutoff, or none. "custom" (a number of days) is handled by the form. */
+/** Race to Distance: a cutoff, or none. "Custom" (hours or days) is handled by the form. */
 export const RACE_CUTOFF_OPTIONS: DurationOption[] = [
   { key: 'none', label: 'No time limit', duration: null },
   { key: '7d', label: '7 days', duration: { unit: 'days', count: 7 } },
@@ -58,8 +58,21 @@ export const DURATION_OPTIONS: DurationOption[] = [
   { key: '30d', label: '30 days', duration: { unit: 'days', count: 30 } },
 ];
 
-/** Longest custom cutoff for Race to Distance. */
+/** Longest custom duration, in days (or the same in hours). */
 export const MAX_CUSTOM_DAYS = 365;
+
+/**
+ * A custom duration typed into the form: a whole number of hours or days.
+ * Returns the duration, or an error message to show.
+ */
+export function parseCustomDuration(amount: string, unit: 'hours' | 'days'): ChallengeDuration | string {
+  const count = Number(amount.trim());
+  const max = unit === 'hours' ? MAX_CUSTOM_DAYS * 24 : MAX_CUSTOM_DAYS;
+  if (!amount.trim() || !Number.isInteger(count) || count < 1 || count > max) {
+    return `Enter a whole number of ${unit} from 1 to ${max}.`;
+  }
+  return { unit, count };
+}
 
 /** Formats where a challenge may run with no time limit. */
 export function allowsNoTimeLimit(format: ChallengeFormat): boolean {
@@ -80,6 +93,7 @@ export function endFor(startsAt: string, duration: ChallengeDuration | null): st
   if (!duration) return undefined;
   const d = new Date(startsAt);
   if (duration.unit === 'months') d.setUTCMonth(d.getUTCMonth() + duration.count);
+  else if (duration.unit === 'hours') d.setTime(d.getTime() + duration.count * 3600 * 1000);
   else d.setTime(d.getTime() + duration.count * 24 * 3600 * 1000);
   return d.toISOString();
 }
@@ -113,6 +127,7 @@ export function initialWindow(
 export function durationLabel(duration: ChallengeDuration | null): string {
   if (!duration) return 'No time limit';
   if (duration.unit === 'months') return duration.count === 1 ? 'One month' : `${duration.count} months`;
+  if (duration.unit === 'hours') return duration.count === 1 ? '1 hour' : `${duration.count} hours`;
   return duration.count === 1 ? '1 day' : `${duration.count} days`;
 }
 
@@ -181,6 +196,12 @@ export function eligibility(
   return { counts: true };
 }
 
+/** The creator can start a challenge that hasn't started yet, including starting a scheduled one early. */
+export function canStartNow(challenge: Challenge, now: Date = new Date()): boolean {
+  const status = challengeStatus(challenge, now);
+  return status === 'not_started' || status === 'scheduled';
+}
+
 export function canJoin(challenge: Challenge, now: Date = new Date()): boolean {
   const cutoff = challenge.rules.joinCutoff ?? challenge.endsAt;
   return !cutoff || now.getTime() < Date.parse(cutoff);
@@ -218,6 +239,31 @@ export function timeLeftLabel(challenge: Challenge, now: Date = new Date()): str
   }
   if (status === 'provisional') return 'Provisional result';
   return 'Final result';
+}
+
+/**
+ * What the big countdown on a challenge counts down to: the start of a scheduled challenge,
+ * or the end of a live one. null when there's nothing to count down to.
+ */
+export function countdownTarget(
+  challenge: Challenge,
+  now: Date = new Date(),
+): { label: 'Starts in' | 'Ends in'; at: string } | null {
+  const status = challengeStatus(challenge, now);
+  if (status === 'scheduled') return { label: 'Starts in', at: challenge.startsAt! };
+  if (status === 'live' && challenge.endsAt) return { label: 'Ends in', at: challenge.endsAt };
+  return null;
+}
+
+/** Splits a time span into whole days, hours, minutes and seconds (never negative). */
+export function countdownParts(ms: number): { days: number; hours: number; minutes: number; seconds: number } {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  return {
+    days: Math.floor(total / 86400),
+    hours: Math.floor((total % 86400) / 3600),
+    minutes: Math.floor((total % 3600) / 60),
+    seconds: total % 60,
+  };
 }
 
 function durationWords(ms: number): string {

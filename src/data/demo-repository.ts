@@ -1,14 +1,5 @@
-import { defaultRules, eligibility, initialWindow, rematchWindow, windowFor } from '@/domain/challenge';
-import type {
-  Challenge,
-  ChallengeEntry,
-  ChatMessage,
-  Comment,
-  Participant,
-  Reaction,
-  Run,
-  User,
-} from '@/domain/types';
+import { canStartNow, defaultRules, eligibility, initialWindow, rematchWindow, windowFor } from '@/domain/challenge';
+import type { Challenge, ChallengeEntry, ChatMessage, Comment, Participant, Reaction, Run, User } from '@/domain/types';
 import { DEFAULT_UNITS } from '@/domain/units';
 
 import { buildManualRun } from './build-run';
@@ -280,9 +271,23 @@ export class DemoRepository implements Repository {
       'Challenge',
     );
     if (challenge.creatorId !== this.meId) throw new Error('Only the person who made the challenge can start it.');
-    if (challenge.startsAt) throw new Error('This challenge has already started.');
+    if (!canStartNow(challenge)) throw new Error('This challenge has already started.');
     Object.assign(challenge, windowFor(new Date().toISOString(), challenge.duration));
     return challenge;
+  }
+
+  async removeParticipant(challengeId: string, userId: string) {
+    const challenge = this.require(
+      this.challenges.find((c) => c.id === challengeId),
+      'Challenge',
+    );
+    if (challenge.creatorId !== this.meId) throw new Error('Only the person who made the challenge can remove people.');
+    if (userId === challenge.creatorId) throw new Error("You can't remove yourself from your own challenge.");
+    const participant = this.require(
+      this.participants.find((p) => p.challengeId === challengeId && p.userId === userId && p.status === 'active'),
+      'Participant',
+    );
+    participant.status = 'removed';
   }
 
   async rematch(challengeId: string) {
@@ -291,12 +296,7 @@ export class DemoRepository implements Repository {
       'Challenge',
     );
     const window = rematchWindow(old);
-    const challenge = this.addChallenge(
-      { ...old, startMode: 'now' },
-      this.meId,
-      new Date().toISOString(),
-      window,
-    );
+    const challenge = this.addChallenge({ ...old, startMode: 'now' }, this.meId, new Date().toISOString(), window);
     challenge.rematchOf = old.id;
     for (const p of this.participants.filter((p) => p.challengeId === old.id && p.status === 'active')) {
       this.participants.push({
@@ -325,6 +325,8 @@ export class DemoRepository implements Repository {
 
   async joinByInvite(code: string) {
     const id = this.require(this.invites.get(code), 'Invite');
+    const existing = this.participants.find((p) => p.challengeId === id && p.userId === this.meId);
+    if (existing?.status === 'removed') throw new Error('You were removed from this challenge.');
     if (!this.participants.some((p) => p.challengeId === id && p.userId === this.meId)) {
       this.participants.push({
         challengeId: id,

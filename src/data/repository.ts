@@ -91,8 +91,10 @@ export interface Repository {
   listMyMemberships(): Promise<{ challenge: Challenge; participant: Participant }[]>;
   getChallenge(id: string): Promise<ChallengeDetail>;
   createChallenge(input: NewChallengeInput): Promise<Challenge>;
-  /** Creator only: starts a challenge that was created with "Start later". */
+  /** Creator only: starts a challenge now, whether it was "Start later" or scheduled for later. */
   startChallenge(challengeId: string): Promise<Challenge>;
+  /** Creator only: removes someone from the challenge. They can't rejoin with the invite. */
+  removeParticipant(challengeId: string, userId: string): Promise<void>;
   rematch(challengeId: string): Promise<Challenge>;
   previewInvite(code: string): Promise<InvitePreview | null>;
   joinByInvite(code: string): Promise<string>;

@@ -29,7 +29,7 @@ export type StartMode = 'now' | 'manual' | 'scheduled';
 
 /** How long a challenge runs once it starts. null on a challenge means no time limit (Race to Distance only). */
 export interface ChallengeDuration {
-  unit: 'days' | 'months';
+  unit: 'hours' | 'days' | 'months';
   count: number;
 }
 

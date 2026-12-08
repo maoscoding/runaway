@@ -249,6 +249,10 @@ export class SupabaseRepository implements Repository {
     return toChallenge(row);
   }
 
+  async removeParticipant(challengeId: string, userId: string) {
+    check(await this.db.rpc('remove_participant', { challenge: challengeId, member: userId }));
+  }
+
   async rematch(challengeId: string) {
     const { challenge } = await this.getChallenge(challengeId);
     const next = await this.createChallenge({ ...challenge, startMode: 'now', startsAt: undefined });

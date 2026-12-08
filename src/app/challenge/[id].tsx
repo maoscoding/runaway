@@ -1,14 +1,17 @@
 import * as Linking from 'expo-linking';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { Share, View } from 'react-native';
+import { Alert, Pressable, Share, View } from 'react-native';
 
+import { Countdown } from '@/components/countdown';
 import { ThemedText } from '@/components/themed-text';
 import { Avatar, Button, Card, ErrorText, Loading, ProgressBar, Screen, SectionTitle } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
 import {
   FORMAT_INFO,
+  canStartNow,
   challengeStatus,
+  countdownTarget,
   durationLabel,
   formatChallengeTime,
   formatEndsAt,
@@ -46,6 +49,7 @@ export default function ChallengeScreen() {
   const isCreator = challenge.creatorId === me?.id;
   const isMember = participants.some((p) => p.userId === me?.id && p.status === 'active');
   const endsLabel = formatEndsAt(challenge);
+  const countdown = countdownTarget(challenge);
 
   const start = async () => {
     setStarting(true);
@@ -58,6 +62,26 @@ export default function ChallengeScreen() {
     } finally {
       setStarting(false);
     }
+  };
+
+  const confirmRemove = (userId: string) => {
+    const name = nameOf(userId);
+    Alert.alert(`Remove ${name}?`, `${name} will leave the leaderboard and can't rejoin with the invite.`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Remove',
+        style: 'destructive',
+        onPress: async () => {
+          setActionError(null);
+          try {
+            await repo.removeParticipant(challenge.id, userId);
+            invalidate();
+          } catch (e) {
+            setActionError((e as Error).message);
+          }
+        },
+      },
+    ]);
   };
 
   const invite = async () => {
@@ -94,7 +118,9 @@ export default function ChallengeScreen() {
         <ThemedText type="small" themeColor="textSecondary">
           {status === 'not_started'
             ? `${durationLabel(challenge.duration)} once it starts. ${
-                isCreator ? 'Press Start when everyone is in.' : `Waiting for ${nameOf(challenge.creatorId)} to start it.`
+                isCreator
+                  ? 'Press Start when everyone is in.'
+                  : `Waiting for ${nameOf(challenge.creatorId)} to start it.`
               }`
             : status === 'scheduled'
               ? `Starts ${formatChallengeTime(challenge, challenge.startsAt!)}${endsLabel ? ` · ends ${endsLabel}` : ''}`
@@ -113,8 +139,18 @@ export default function ChallengeScreen() {
         ) : null}
       </Card>
 
-      {status === 'not_started' && isCreator ? (
-        <Button title="Start challenge" onPress={start} loading={starting} />
+      {countdown ? (
+        <Card>
+          <Countdown label={countdown.label} at={countdown.at} onDone={invalidate} />
+        </Card>
+      ) : null}
+
+      {isCreator && canStartNow(challenge) ? (
+        <Button
+          title={status === 'scheduled' ? 'Start now' : 'Start challenge'}
+          onPress={status === 'scheduled' ? () => confirmStartEarly(start) : start}
+          loading={starting}
+        />
       ) : null}
       <ErrorText error={actionError} />
 
@@ -125,6 +161,10 @@ export default function ChallengeScreen() {
             key={s.userId}
             standing={s}
             name={nameOf(s.userId)}
+            isCreator={s.userId === challenge.creatorId}
+            onRemove={
+              isCreator && s.userId !== challenge.creatorId && !finished ? () => confirmRemove(s.userId) : undefined
+            }
             units={units}
             format={challenge.format}
             targetM={challenge.rules.targetM}
@@ -148,9 +188,18 @@ export default function ChallengeScreen() {
   );
 }
 
+function confirmStartEarly(start: () => void) {
+  Alert.alert('Start now?', 'The challenge starts right away instead of at the scheduled time.', [
+    { text: 'Cancel', style: 'cancel' },
+    { text: 'Start now', onPress: start },
+  ]);
+}
+
 function StandingRow({
   standing: s,
   name,
+  isCreator,
+  onRemove,
   units,
   format,
   targetM,
@@ -159,6 +208,10 @@ function StandingRow({
 }: {
   standing: Standing;
   name: string;
+  /** Made the challenge: shows a crown by their name. */
+  isCreator: boolean;
+  /** Set for the challenge's creator looking at someone else's row. */
+  onRemove?: () => void;
   units: Units;
   format: string;
   targetM?: number;
@@ -180,7 +233,10 @@ function StandingRow({
           {!showRank ? '' : finished && s.rank <= 3 ? PODIUM[s.rank - 1] : `${s.rank}.`}
         </ThemedText>
         <Avatar name={name} size={28} />
-        <ThemedText style={{ flex: 1 }}>{name}</ThemedText>
+        <ThemedText style={{ flex: 1 }} numberOfLines={1}>
+          {name}
+          {isCreator ? <ThemedText accessibilityLabel="made this challenge"> 👑</ThemedText> : null}
+        </ThemedText>
         <View style={{ alignItems: 'flex-end' }}>
           <ThemedText type="smallBold">{score}</ThemedText>
           {gap ? (
@@ -194,6 +250,18 @@ function StandingRow({
             </ThemedText>
           ) : null}
         </View>
+        {onRemove ? (
+          <Pressable
+            onPress={onRemove}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel={`Remove ${name}`}
+            style={{ paddingLeft: Spacing.one }}>
+            <ThemedText type="small" themeColor="danger">
+              Remove
+            </ThemedText>
+          </Pressable>
+        ) : null}
       </View>
       {format === 'race_to' && targetM ? <ProgressBar fraction={s.totalDistanceM / targetM} /> : null}
     </View>
