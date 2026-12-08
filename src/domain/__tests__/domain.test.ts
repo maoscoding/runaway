@@ -155,6 +155,13 @@ describe('eligibility', () => {
     expect(reason(run('a', '2026-12-02T07:00:00Z', 5000, { activityType: 'hike' }))).toBe('activity_type');
   });
 
+  it('counts a run that finished after the start, even if it began just before', () => {
+    // Created the challenge mid-run, then logged the run straight away.
+    const mid = challenge('most_distance', { startsAt: '2026-12-02T07:10:00Z' });
+    const r = run('a', '2026-12-02T07:00:00Z', 5000);
+    expect(eligibility(r, mid, participant('a', '2026-12-02T07:10:00Z')).counts).toBe(true);
+  });
+
   it('with "Require Strava link" on, counts only runs with a Strava activity link', () => {
     const strict = challenge('most_distance', { rules: { ...c.rules, requireStravaLink: true } });
     const link = (url: string) => ({ id: 'l', runId: 'r', kind: 'link' as const, url, order: 0 });

@@ -87,6 +87,8 @@ export interface Repository {
   signOut(): Promise<void>;
 
   listMyChallenges(): Promise<Challenge[]>;
+  /** Challenges you're active in, with your participant row (for "does this run count?"). */
+  listMyMemberships(): Promise<{ challenge: Challenge; participant: Participant }[]>;
   getChallenge(id: string): Promise<ChallengeDetail>;
   createChallenge(input: NewChallengeInput): Promise<Challenge>;
   /** Creator only: starts a challenge that was created with "Start later". */

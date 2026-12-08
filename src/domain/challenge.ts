@@ -136,9 +136,24 @@ export type IneligibleReason =
   | 'too_short'
   | 'strava_link_required';
 
+/** Why a run doesn't count, in words for the run screen. */
+export const INELIGIBLE_LABELS: Record<IneligibleReason, string> = {
+  not_participant: "You're not in this challenge.",
+  not_started: "The challenge hasn't started yet.",
+  before_window: 'You finished it before the challenge started.',
+  before_joining: 'You finished it before you joined.',
+  after_window: 'It started after the challenge ended.',
+  arrived_after_grace: 'It was logged too long after the challenge ended.',
+  activity_type: "This challenge doesn't count that activity type.",
+  too_short: 'It is shorter than the minimum distance for this challenge.',
+  strava_link_required: 'This challenge needs a Strava activity link on the run.',
+};
+
 /**
  * Whether one run counts toward one challenge for one participant.
- * Backdating rule: runs that started before the person joined, or outside the window, never count.
+ * Backdating rule: a run counts if it finished after the challenge started and after the
+ * person joined, and started before the end. So a run you've just finished counts in a
+ * challenge you created or joined while you were out, but older runs never do.
  */
 export function eligibility(
   run: Run,
@@ -151,8 +166,9 @@ export function eligibility(
   }
   if (!challenge.startsAt) return fail('not_started');
   const start = Date.parse(run.startTime);
-  if (start < Date.parse(challenge.startsAt)) return fail('before_window');
-  if (start < Date.parse(participant.joinedAt)) return fail('before_joining');
+  const end = start + run.durationS * 1000;
+  if (end < Date.parse(challenge.startsAt)) return fail('before_window');
+  if (end < Date.parse(participant.joinedAt)) return fail('before_joining');
   if (challenge.endsAt && start >= Date.parse(challenge.endsAt)) return fail('after_window');
   if (challenge.graceEndsAt && Date.parse(run.createdAt) > Date.parse(challenge.graceEndsAt)) {
     return fail('arrived_after_grace');

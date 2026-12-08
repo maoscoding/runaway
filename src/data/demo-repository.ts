@@ -235,6 +235,14 @@ export class DemoRepository implements Repository {
     return this.challenges.filter((c) => mine.has(c.id)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
+  async listMyMemberships() {
+    const mine = this.participants.filter((p) => p.userId === this.meId && p.status === 'active');
+    return mine
+      .map((participant) => ({ challenge: this.challenges.find((c) => c.id === participant.challengeId), participant }))
+      .filter((m): m is { challenge: Challenge; participant: Participant } => Boolean(m.challenge))
+      .sort((a, b) => b.challenge.createdAt.localeCompare(a.challenge.createdAt));
+  }
+
   async getChallenge(id: string): Promise<ChallengeDetail> {
     const challenge = this.require(
       this.challenges.find((c) => c.id === id),

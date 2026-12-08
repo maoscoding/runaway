@@ -7,8 +7,8 @@
 export type LinkKind = 'strava_activity' | 'garmin_activity' | 'parkrun' | 'other';
 
 const PATTERNS: { kind: LinkKind; pattern: RegExp }[] = [
-  { kind: 'strava_activity', pattern: /^https:\/\/(www\.)?strava\.com\/activities\/\d+/i },
-  { kind: 'strava_activity', pattern: /^https:\/\/strava\.app\.link\/\w+/i },
+  { kind: 'strava_activity', pattern: /^https?:\/\/(www\.|m\.)?strava\.com\/activities\/\d+/i },
+  { kind: 'strava_activity', pattern: /^https?:\/\/strava\.app\.link\/\w+/i },
   { kind: 'garmin_activity', pattern: /^https:\/\/connect\.garmin\.com\/(modern\/)?activity\/\d+/i },
   { kind: 'parkrun', pattern: /^https:\/\/(www\.)?parkrun\.[a-z.]+\//i },
 ];

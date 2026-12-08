@@ -177,6 +177,17 @@ export class SupabaseRepository implements Repository {
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
+  async listMyMemberships() {
+    const id = await this.myId();
+    const rows = check(
+      await this.db.from('participants').select('*, challenges(*)').eq('user_id', id).eq('status', 'active'),
+    ) as Row[];
+    return rows
+      .filter((r) => r.challenges)
+      .map((r) => ({ challenge: toChallenge(r.challenges), participant: toParticipant(r) }))
+      .sort((a, b) => b.challenge.createdAt.localeCompare(a.challenge.createdAt));
+  }
+
   async getChallenge(id: string): Promise<ChallengeDetail> {
     const [challenge, participants, entries, invite] = await Promise.all([
       this.db.from('challenges').select('*').eq('id', id).single().then(check),
@@ -188,7 +199,10 @@ export class SupabaseRepository implements Repository {
     const userIds = (participants as Row[]).map((p) => p.user_id);
     let runs: Row[] = [];
     if (c.startsAt) {
-      let query = this.db.from('runs').select(RUN_SELECT).in('user_id', userIds).gte('start_time', c.startsAt);
+      // A run counts if it finished after the start, so also fetch runs that began up to a day earlier;
+      // eligibility() makes the exact call.
+      const from = new Date(Date.parse(c.startsAt) - 24 * 3600 * 1000).toISOString();
+      let query = this.db.from('runs').select(RUN_SELECT).in('user_id', userIds).gte('start_time', from);
       if (c.endsAt) query = query.lt('start_time', c.endsAt);
       runs = check(await query) as Row[];
     }
