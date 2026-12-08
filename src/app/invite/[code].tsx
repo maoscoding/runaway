@@ -44,7 +44,12 @@ export default function InviteScreen() {
         </ThemedText>
         <ThemedText themeColor="textSecondary">{FORMAT_INFO[data.format].blurb}</ThemedText>
         <ThemedText type="small">
-          {data.participantCount} in · ends {new Date(data.endsAt).toLocaleString()}
+          {data.participantCount} in ·{' '}
+          {!data.startsAt
+            ? 'starts when the creator presses Start'
+            : data.endsAt
+              ? `ends ${new Date(data.endsAt).toLocaleString()}`
+              : 'no time limit'}
         </ThemedText>
         <ThemedText type="small" themeColor="textSecondary">
           Fair play: log what you ran, add a link or photo if you can. It&apos;s all for fun.

@@ -8,15 +8,15 @@ The product concept doc (Claude Doc "Run Rivals: product concept") is the source
 
 | Area | Where | Status |
 | --- | --- | --- |
-| Core rules: scoring for Race to X, Most distance and Most run days; eligibility (window, joining late, late syncs, minimum run, activity types); trust badges; pace and outlier checks; units | `src/domain/` | Built and tested |
-| Database: tables from the data model, members-only row level security, invite join function, photo storage, realtime | `supabase/migrations/` | Written, not yet applied to a project |
+| Core rules: scoring for Race to Distance, Most Distance and Most Activities; start options (now, later with a Start button, or at a set time); eligibility (window, joining late, late syncs, minimum run, activity types, Require Strava link); trust badges; pace and outlier checks; units | `src/domain/` | Built and tested |
+| Database: tables from the data model, members-only row level security, invite join and start functions, members-only challenge chat, photo storage, realtime | `supabase/migrations/` | Written; apply with `supabase/setup.sql` |
 | Data layer: one `Repository` interface with a demo backend (sample friends, in memory) and a Supabase backend | `src/data/` | Built |
 | Screens: feed, challenges list, create challenge, challenge leaderboard and results with Rematch, manual run logging with photos and links, run detail with reactions and comments, profile with units and connections, invite landing, email sign-in | `src/app/` | Built |
 | Apple Health and Garmin Connect sync (optional, secondary) | `src/integrations/` | Interface only, see below |
 
 Decisions baked in:
 
-- **Manual logging is the primary input.** Each run gets a trust badge: ✅ Verified, ☑️ Synced, 📎 Manual + proof, ✏️ Manual. Creators can switch manual runs off per challenge.
+- **Manual logging is the primary input.** Each run gets a trust badge: ✅ Verified, ☑️ Synced, 📎 Manual + proof, ✏️ Manual. Creators can switch on "Require Strava link" per challenge: then a run only counts with a Strava activity link attached. The app only checks that it is a Strava activity link; friends check each other's activities. There are no stakes, to stay clear of gambling laws.
 - **Strava is links only.** No Strava API: its terms forbid showing one user's data to others. A Strava (or Garmin or parkrun) link on a manual run counts as proof.
 - **No in-app GPS tracker** in the MVP.
 - **Kilometres by default**, with miles and feet as a per-person setting. Everything is stored in metres and seconds.
@@ -31,14 +31,36 @@ npm install
 npx expo start
 ```
 
-Open it in Expo Go on your phone (scan the QR code) or press `w` for the browser. With no `.env` the app runs in **demo mode** with sample friends and nothing is saved.
+Open it in Expo Go on your phone (scan the QR code) or press `w` for the browser. The app talks to the Supabase project set in `app.json` (`extra.supabaseUrl` and `extra.supabaseKey`). To run in **demo mode** with sample friends instead, create a `.env` with `EXPO_PUBLIC_DEMO_MODE=1`.
 
-### Use a real backend
+### Supabase setup (once per project)
 
-1. Create a project at [supabase.com](https://supabase.com).
-2. Apply the schema: with the [Supabase CLI](https://supabase.com/docs/guides/cli), `supabase link` then `supabase db push`. Or paste `supabase/migrations/*.sql` into the SQL editor.
-3. Copy `.env.example` to `.env` and fill in the project URL and publishable (anon) key.
-4. In Supabase Auth settings, add `runaway://` to the redirect URLs so email sign-in links open the app.
+The app is already pointed at the Runaway Supabase project. These steps set up its database and sign-in. Everything happens in the browser at [supabase.com/dashboard](https://supabase.com/dashboard), in the Runaway project.
+
+**1. Create the database.**
+1. Open `supabase/setup.sql` in this repository (on GitHub, click the file, then the copy button at the top right of the file view, "Copy raw file").
+2. In Supabase, click **SQL Editor** in the left sidebar, then **+ New query**.
+3. Paste, then press **Run** (bottom right). You should see "Success. No rows returned".
+4. Run it only once. If it fails part-way, nothing is saved, so fix the problem and run it again.
+
+This creates all the tables, the members-only security rules, challenge chat, start options, the photo bucket, and turns on live updates (Realtime) for chat messages.
+
+**2. Turn on guest sign-in.** While testing, friends sign in by just typing their name (Supabase "anonymous sign-ins"). No emails are involved.
+1. Go to **Authentication** → **Sign In / Providers**.
+2. Switch on **Allow anonymous sign-ins** and press **Save changes**.
+
+A guest account lives on that phone only: signing out or deleting Expo Go loses it.
+
+**3. (Optional) Email sign-in.** The sign-in screen also has "Sign in with email instead", which emails a 6-digit code. Supabase's built-in email only sends to members of your Supabase team, 2 emails an hour, so this is mainly for you. To use it, go to **Authentication** → **Emails** → **Templates**, and in both **Magic link** and **Confirm sign up** replace the body with:
+```html
+<h2>Your Runaway sign-in code</h2>
+<p>Type this code in the app: <strong>{{ .Token }}</strong></p>
+```
+To send to anyone, set up your own sender under **Authentication** → **Emails** → **SMTP Settings** (for example Gmail with an app password: host `smtp.gmail.com`, port `465`).
+
+**4. Share it.** `npx eas-cli@latest update --branch preview --environment preview --message "Test"`. The Supabase URL and key travel inside the update from `app.json`, so you don't need a `.env` or any EAS environment variables.
+
+To change the database later, add a file to `supabase/migrations/`, run `npm run db:setup-sql` to rebuild `supabase/setup.sql`, and run just the new migration in the SQL editor.
 
 ## Checks
 
@@ -70,7 +92,6 @@ Adding a challenge format means adding one scoring function in `src/domain/scori
 
 ## Next steps
 
-- Apply the schema to a Supabase project and try the app with real accounts.
 - Sign in with Apple and Google (needs those providers set up in Supabase and the app stores).
 - Move "enter run into challenges" and leaderboard caching into a Supabase Edge Function, so scoring runs on the server.
 - Push notifications (overtakes, close to finish, weekly recap) with Expo Notifications.
@@ -78,4 +99,4 @@ Adding a challenge format means adding one scoring function in `src/domain/scori
 - Link previews for pasted URLs (server-side fetch).
 - Apple Health sync: add a HealthKit library and switch to a development build (it won't run in Expo Go).
 - Garmin Connect sync: apply to Garmin's developer program, then receive activities with a webhook.
-- Challenge chat, groups, rival head-to-head and Pro are v1.1 in the concept doc.
+- Groups, rival head-to-head and Pro are v1.1 in the concept doc.

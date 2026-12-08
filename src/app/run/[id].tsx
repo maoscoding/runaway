@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { openBrowserAsync } from 'expo-web-browser';
 import { useState } from 'react';
 import { View } from 'react-native';
@@ -9,6 +9,7 @@ import { RunCard, relativeTime } from '@/components/run-card';
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, ErrorText, Field, Loading, Screen, SectionTitle } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
+import { INELIGIBLE_LABELS, eligibility } from '@/domain/challenge';
 import { LINK_LABELS, classifyLink } from '@/domain/links';
 import { TRUST_LABELS } from '@/domain/trust';
 import { useAppData, useQuery } from '@/data';
@@ -19,6 +20,12 @@ export default function RunScreen() {
   const { me, repo, invalidate } = useAppData();
   const { data, error, loading } = useQuery((r) => r.getRun(id), [id]);
   const [comment, setComment] = useState('');
+  // Only for your own runs: which of your challenges this run counts in, and why not where it doesn't.
+  const isMine = Boolean(data && me && data.run.userId === me.id);
+  const { data: memberships } = useQuery(
+    (r) => (isMine ? r.listMyMemberships() : Promise.resolve([])),
+    [isMine ? 'mine' : 'other'],
+  );
 
   if (loading && !data) return <Loading />;
   if (!data)
@@ -57,6 +64,29 @@ export default function RunScreen() {
             <Image key={p.id} source={{ uri: p.url }} style={{ width: 160, height: 160, borderRadius: 12 }} />
           ))}
         </View>
+      ) : null}
+
+      {isMine && memberships?.length ? (
+        <>
+          <SectionTitle>Challenges</SectionTitle>
+          <Card>
+            {memberships.map(({ challenge, participant }) => {
+              const result = eligibility(run, challenge, participant);
+              return (
+                <PressableScale
+                  key={challenge.id}
+                  onPress={() => router.push({ pathname: '/challenge/[id]', params: { id: challenge.id } })}>
+                  <ThemedText type="smallBold">
+                    {result.counts ? '✅' : '➖'} {challenge.title}
+                  </ThemedText>
+                  <ThemedText type="small" themeColor="textSecondary">
+                    {result.counts ? 'Counts' : INELIGIBLE_LABELS[result.reason]}
+                  </ThemedText>
+                </PressableScale>
+              );
+            })}
+          </Card>
+        </>
       ) : null}
 
       {links.map((l) => (

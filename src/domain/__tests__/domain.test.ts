@@ -1,9 +1,17 @@
 import { describe, expect, it } from 'vitest';
 
-import { challengeStatus, defaultRules, eligibility, rematchWindow } from '../challenge';
-import { classifyLink, isProofLink, normaliseLink } from '../links';
+import {
+  canJoin,
+  challengeStatus,
+  defaultRules,
+  eligibility,
+  endFor,
+  initialWindow,
+  rematchWindow,
+  timeLeftLabel,
+} from '../challenge';
+import { classifyLink, hasStravaLink, isProofLink, isStravaActivityLink, normaliseLink } from '../links';
 import { buildLeaderboard } from '../scoring';
-import { longestStreak } from '../scoring/streak';
 import { canEditRun, flagsFor, trustLevelFor } from '../trust';
 import type { Challenge, ChallengeFormat, Participant, Run } from '../types';
 import { formatDistance, formatDuration, formatPace, parseDistance, parseDuration } from '../units';
@@ -19,6 +27,7 @@ function challenge(format: ChallengeFormat, overrides: Partial<Challenge> = {}):
     title: 'Test',
     format,
     rules: defaultRules(format),
+    duration: { unit: 'days', count: 7 },
     startsAt: START,
     endsAt: END,
     graceEndsAt: GRACE,
@@ -105,6 +114,21 @@ describe('links', () => {
     expect(normaliseLink('strava.com/activities/1')).toBe('https://strava.com/activities/1');
     expect(normaliseLink('not a link')).toBeNull();
   });
+
+  it('only checks that a link is a Strava activity link', () => {
+    expect(isStravaActivityLink('https://www.strava.com/activities/123456')).toBe(true);
+    expect(isStravaActivityLink('strava.com/activities/1')).toBe(true);
+    expect(isStravaActivityLink('https://strava.app.link/AbC123')).toBe(true);
+    expect(isStravaActivityLink('https://www.strava.com/athletes/42')).toBe(false);
+    expect(isStravaActivityLink('https://strava.com.evil.example/activities/1')).toBe(false);
+    expect(isStravaActivityLink('https://connect.garmin.com/modern/activity/987')).toBe(false);
+    expect(
+      hasStravaLink([
+        { kind: 'photo', url: 'https://www.strava.com/activities/1' },
+        { kind: 'link', url: 'https://www.parkrun.org.uk/' },
+      ]),
+    ).toBe(false);
+  });
 });
 
 describe('eligibility', () => {
@@ -129,8 +153,41 @@ describe('eligibility', () => {
     );
     expect(reason(run('a', '2026-12-02T07:00:00Z', 500))).toBe('too_short');
     expect(reason(run('a', '2026-12-02T07:00:00Z', 5000, { activityType: 'hike' }))).toBe('activity_type');
-    const strict = challenge('most_distance', { rules: { ...c.rules, allowManual: false } });
-    expect(reason(run('a', '2026-12-02T07:00:00Z', 5000), participant('a'), strict)).toBe('manual_not_allowed');
+  });
+
+  it('counts a run that finished after the start, even if it began just before', () => {
+    // Created the challenge mid-run, then logged the run straight away.
+    const mid = challenge('most_distance', { startsAt: '2026-12-02T07:10:00Z' });
+    const r = run('a', '2026-12-02T07:00:00Z', 5000);
+    expect(eligibility(r, mid, participant('a', '2026-12-02T07:10:00Z')).counts).toBe(true);
+  });
+
+  it('with "Require Strava link" on, counts only runs with a Strava activity link', () => {
+    const strict = challenge('most_distance', { rules: { ...c.rules, requireStravaLink: true } });
+    const link = (url: string) => ({ id: 'l', runId: 'r', kind: 'link' as const, url, order: 0 });
+    const reason = (r: Run) => {
+      const result = eligibility(r, strict, participant('a'));
+      return result.counts ? 'counts' : result.reason;
+    };
+    expect(reason(run('a', '2026-12-02T07:00:00Z', 5000))).toBe('strava_link_required');
+    expect(
+      reason(run('a', '2026-12-02T07:00:00Z', 5000, { attachments: [link('https://www.parkrun.org.uk/')] })),
+    ).toBe('strava_link_required');
+    // The stats aren't compared with Strava: any Strava activity link is enough.
+    expect(
+      reason(run('a', '2026-12-02T07:00:00Z', 5000, { attachments: [link('https://www.strava.com/activities/9')] })),
+    ).toBe('counts');
+  });
+
+  it('counts nothing until a "Start later" challenge is started', () => {
+    const waiting = challenge('most_distance', { startsAt: undefined, endsAt: undefined, graceEndsAt: undefined });
+    const result = eligibility(run('a', '2026-12-02T07:00:00Z', 5000), waiting, participant('a'));
+    expect(result).toEqual({ counts: false, reason: 'not_started' });
+  });
+
+  it('race with no time limit counts runs any time after the start', () => {
+    const open = challenge('race_to', { duration: null, endsAt: undefined, graceEndsAt: undefined });
+    expect(eligibility(run('a', '2027-06-01T07:00:00Z', 5000), open, participant('a')).counts).toBe(true);
   });
 });
 
@@ -171,26 +228,28 @@ describe('leaderboards', () => {
     expect(board[2].finishedAt).toBeUndefined();
   });
 
-  it('streak: counts qualifying days in the challenge time zone', () => {
-    const c = challenge('streak', { rules: { ...defaultRules('streak'), streakDayMinM: 2000 } });
+  it('most activities: most qualifying runs wins, total distance breaks ties', () => {
+    const c = challenge('most_activities', { rules: { ...defaultRules('most_activities'), minDistanceM: 2000 } });
     const board = buildLeaderboard(
       c,
-      [participant('a'), participant('b')],
+      [participant('a'), participant('b'), participant('c')],
       [
         run('a', '2026-12-02T07:00:00Z', 3000),
         run('a', '2026-12-02T18:00:00Z', 3000),
         run('a', '2026-12-04T07:00:00Z', 3000),
-        run('b', '2026-12-02T07:00:00Z', 3000),
-        run('b', '2026-12-03T07:00:00Z', 3000),
-        run('b', '2026-12-04T07:00:00Z', 1500),
+        run('b', '2026-12-02T07:00:00Z', 5000),
+        run('b', '2026-12-03T07:00:00Z', 5000),
+        run('b', '2026-12-04T07:00:00Z', 5000),
+        run('c', '2026-12-02T07:00:00Z', 3000),
+        run('c', '2026-12-03T07:00:00Z', 1500), // under the minimum, doesn't count
       ],
     );
-    expect(board.map((s) => [s.userId, s.value])).toEqual([
-      ['b', 2],
-      ['a', 2],
+    expect(board.map((s) => [s.userId, s.value, s.rank])).toEqual([
+      ['b', 3, 1],
+      ['a', 3, 2],
+      ['c', 1, 3],
     ]);
-    expect(board[0].longestStreak).toBe(2);
-    expect(longestStreak(['2026-12-01', '2026-12-02', '2026-12-04'])).toBe(2);
+    expect(board[2].gapToAbove).toBe(2);
   });
 
   it('leaves out runs a creator excluded, and people with no runs score zero', () => {
@@ -216,7 +275,37 @@ describe('lifecycle', () => {
     expect(challengeStatus(c, new Date('2026-12-10T00:00:00Z'))).toBe('final');
   });
 
-  it('rematch keeps the window length', () => {
+  it('waits for the Start button, and a race with no time limit stays live', () => {
+    const waiting = challenge('most_distance', { startsAt: undefined, endsAt: undefined, graceEndsAt: undefined });
+    expect(challengeStatus(waiting)).toBe('not_started');
+    expect(timeLeftLabel(waiting)).toBe('Not started yet');
+    const open = challenge('race_to', { duration: null, endsAt: undefined, graceEndsAt: undefined });
+    expect(challengeStatus(open, new Date('2030-01-01T00:00:00Z'))).toBe('live');
+    expect(timeLeftLabel(open, new Date('2030-01-01T00:00:00Z'))).toBe('No time limit');
+    expect(canJoin(open, new Date('2030-01-01T00:00:00Z'))).toBe(true);
+  });
+
+  it('works out the window from the start option', () => {
+    const now = new Date('2026-12-07T10:00:00Z');
+    const week = { unit: 'days', count: 7 } as const;
+    expect(initialWindow('now', week, now)).toEqual({
+      startsAt: '2026-12-07T10:00:00.000Z',
+      endsAt: '2026-12-14T10:00:00.000Z',
+      graceEndsAt: '2026-12-15T10:00:00.000Z',
+    });
+    expect(initialWindow('manual', week, now)).toEqual({});
+    expect(initialWindow('scheduled', week, now, '2026-12-10T07:00:00Z').startsAt).toBe('2026-12-10T07:00:00.000Z');
+    expect(() => initialWindow('scheduled', week, now, '2026-12-01T07:00:00Z')).toThrow();
+    expect(initialWindow('now', null, now)).toEqual({ startsAt: '2026-12-07T10:00:00.000Z' });
+  });
+
+  it('one month is a calendar month', () => {
+    expect(endFor('2026-01-31T09:00:00Z', { unit: 'months', count: 1 })).toBe('2026-03-03T09:00:00.000Z');
+    expect(endFor('2026-12-07T09:00:00Z', { unit: 'months', count: 1 })).toBe('2027-01-07T09:00:00.000Z');
+    expect(endFor('2026-12-07T09:00:00Z', null)).toBeUndefined();
+  });
+
+  it('rematch keeps the duration', () => {
     const w = rematchWindow(challenge('most_distance'), new Date('2026-12-10T00:00:00Z'));
     expect(w.endsAt).toBe('2026-12-17T00:00:00.000Z');
     expect(w.graceEndsAt).toBe('2026-12-18T00:00:00.000Z');

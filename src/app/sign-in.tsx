@@ -6,30 +6,42 @@ import { Button, Card, ErrorText, Field, Screen } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
 import { useAppData } from '@/data';
 
+type Step = 'guest' | 'email' | 'code';
+
 /**
- * Email magic-link sign-in. Sign in with Apple and Google are in the MVP plan and
- * slot in here once the Supabase project has those providers switched on.
+ * Sign-in. For testing with friends the main path is a guest account: pick a name and go
+ * (Supabase anonymous sign-in, kept on this phone). Email with a one-time code is the
+ * alternative; it needs email delivery set up in Supabase (see README).
+ * Sign in with Apple and Google are in the MVP plan and slot in here later.
  */
 export default function SignIn() {
   const { repo, refreshMe } = useAppData();
+  const [step, setStep] = useState<Step>('guest');
+  const [name, setName] = useState('');
   const [email, setEmail] = useState('');
-  const [sent, setSent] = useState(false);
+  const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const submit = async () => {
+  const run = async (action: () => Promise<void>) => {
     setBusy(true);
     setError(null);
     try {
-      await repo.signInWithEmail(email.trim());
-      if (repo.kind === 'demo') await refreshMe();
-      else setSent(true);
+      await action();
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
     }
   };
+
+  const go = (next: Step) => {
+    setStep(next);
+    setError(null);
+  };
+
+  const demo = repo.kind === 'demo';
+  const trimmedName = name.trim();
 
   return (
     <Screen>
@@ -42,9 +54,33 @@ export default function SignIn() {
         </ThemedText>
       </View>
       <Card>
-        {sent ? (
-          <ThemedText>Check your email for a sign-in link.</ThemedText>
-        ) : (
+        {step === 'guest' ? (
+          <>
+            <Field
+              label="Your name"
+              value={name}
+              onChangeText={setName}
+              autoCapitalize="words"
+              autoComplete="name"
+              maxLength={40}
+              placeholder="What your friends call you"
+              hint={demo ? undefined : 'Your account stays on this phone. Signing out or deleting the app loses it.'}
+            />
+            <ErrorText error={error} />
+            <Button
+              title={demo ? 'Continue in demo mode' : "Let's go"}
+              onPress={() =>
+                run(async () => {
+                  await repo.signInAsGuest(trimmedName);
+                  await refreshMe();
+                })
+              }
+              loading={busy}
+              disabled={!demo && !trimmedName}
+            />
+            {demo ? null : <Button title="Sign in with email instead" variant="secondary" onPress={() => go('email')} />}
+          </>
+        ) : step === 'email' ? (
           <>
             <Field
               label="Email"
@@ -57,10 +93,51 @@ export default function SignIn() {
             />
             <ErrorText error={error} />
             <Button
-              title={repo.kind === 'demo' ? 'Continue in demo mode' : 'Email me a sign-in link'}
-              onPress={submit}
+              title="Email me a sign-in code"
+              onPress={() =>
+                run(async () => {
+                  await repo.signInWithEmail(email.trim());
+                  setStep('code');
+                })
+              }
               loading={busy}
-              disabled={repo.kind !== 'demo' && !email.includes('@')}
+              disabled={!email.includes('@')}
+            />
+            <Button title="Back" variant="secondary" onPress={() => go('guest')} />
+          </>
+        ) : (
+          <>
+            <ThemedText>We emailed a sign-in code to {email.trim()}. Type it here.</ThemedText>
+            <Field
+              label="Code"
+              value={code}
+              onChangeText={setCode}
+              keyboardType="number-pad"
+              autoComplete="one-time-code"
+              textContentType="oneTimeCode"
+              maxLength={10}
+              placeholder="123456"
+              autoFocus
+            />
+            <ErrorText error={error} />
+            <Button
+              title="Sign in"
+              onPress={() =>
+                run(async () => {
+                  await repo.verifyEmailCode(email.trim(), code.trim());
+                  await refreshMe();
+                })
+              }
+              loading={busy}
+              disabled={code.replace(/\D/g, '').length < 6}
+            />
+            <Button
+              title="Use a different email"
+              variant="secondary"
+              onPress={() => {
+                setCode('');
+                go('email');
+              }}
             />
           </>
         )}

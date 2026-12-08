@@ -5,6 +5,7 @@
   "dependencies": {
     "@expo/ui": "~58.1.0",
     "@react-native-async-storage/async-storage": "2.2.0",
+    "@react-native-community/datetimepicker": "9.2.1",
     "@supabase/supabase-js": "^2.120.0",
     "expo": "~58.1.1",
     "expo-constants": "~58.0.16",
@@ -45,7 +46,8 @@
     "web": "expo start --web",
     "lint": "expo lint",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "db:setup-sql": "node scripts/build-setup-sql.mjs"
   },
   "private": true
 }

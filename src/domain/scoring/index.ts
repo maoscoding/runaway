@@ -1,14 +1,14 @@
 import { eligibility } from '../challenge';
 import type { Challenge, ChallengeEntry, ChallengeFormat, Participant, Run, Standing } from '../types';
+import { scoreMostActivities } from './most-activities';
 import { scoreMostDistance } from './most-distance';
 import type { Comparator, ScoringFn } from './shared';
 import { scoreRaceTo } from './race-to';
-import { scoreStreak } from './streak';
 
 const FORMATS: Record<ChallengeFormat, { score: ScoringFn; compare: Comparator }> = {
   race_to: scoreRaceTo,
   most_distance: scoreMostDistance,
-  streak: scoreStreak,
+  most_activities: scoreMostActivities,
 };
 
 /**

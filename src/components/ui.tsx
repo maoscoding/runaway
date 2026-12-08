@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import {
   ActivityIndicator,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   TextInput,
@@ -19,7 +20,16 @@ import { useTheme } from '@/hooks/use-theme';
 import { PressableScale } from './pressable-scale';
 import { ThemedText } from './themed-text';
 
-export function Screen({ children, scroll = true }: { children: ReactNode; scroll?: boolean }) {
+export function Screen({
+  children,
+  scroll = true,
+  refresh,
+}: {
+  children: ReactNode;
+  scroll?: boolean;
+  /** Pass usePullToRefresh()'s result to let people drag down from the top to reload. */
+  refresh?: { refreshing: boolean; onRefresh: () => void };
+}) {
   const theme = useTheme();
   const body = <View style={styles.screenInner}>{children}</View>;
   return (
@@ -37,10 +47,24 @@ export function Screen({ children, scroll = true }: { children: ReactNode; scrol
         enabled={Platform.OS === 'android'}>
         {scroll ? (
           <ScrollView
+            // iOS 26 lays screens out under the translucent header. "automatic" makes the
+            // scroll view inset its content below the header (and status bar) so the top
+            // of the form is never hidden; it adds nothing when there's no overlap.
+            contentInsetAdjustmentBehavior="automatic"
             contentContainerStyle={styles.scroll}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
-            automaticallyAdjustKeyboardInsets>
+            automaticallyAdjustKeyboardInsets
+            refreshControl={
+              refresh ? (
+                <RefreshControl
+                  refreshing={refresh.refreshing}
+                  onRefresh={refresh.onRefresh}
+                  tintColor={theme.tint}
+                  colors={[theme.tint]}
+                />
+              ) : undefined
+            }>
             {body}
           </ScrollView>
         ) : (

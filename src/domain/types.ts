@@ -16,9 +16,22 @@ export type RunSource = 'manual' | 'apple_health' | 'garmin_connect';
 
 export type TrustLevel = 'verified' | 'synced' | 'manual_proof' | 'manual';
 
-export type ChallengeFormat = 'race_to' | 'most_distance' | 'streak';
+export type ChallengeFormat = 'race_to' | 'most_distance' | 'most_activities';
 
-export type ChallengeStatus = 'draft' | 'scheduled' | 'live' | 'provisional' | 'final';
+/**
+ * not_started: created with "Start later" and waiting for the creator to press Start.
+ * scheduled: has a start time in the future.
+ */
+export type ChallengeStatus = 'not_started' | 'scheduled' | 'live' | 'provisional' | 'final';
+
+/** How a new challenge starts: right away, by the creator pressing Start, or at a set date and time. */
+export type StartMode = 'now' | 'manual' | 'scheduled';
+
+/** How long a challenge runs once it starts. null on a challenge means no time limit (Race to Distance only). */
+export interface ChallengeDuration {
+  unit: 'days' | 'months';
+  count: number;
+}
 
 export type Mood = 'easy' | 'steady' | 'brutal' | 'pb';
 
@@ -66,15 +79,14 @@ export interface Run {
 export interface ChallengeRules {
   /** race_to only: the distance to reach. */
   targetM?: number;
-  /** streak only: a day counts when it has a run of at least this distance. */
-  streakDayMinM?: number;
   activityTypes: ActivityType[];
   /** Runs shorter than this never count ("stop junk entries"). */
   minDistanceM: number;
-  /** Creator switch: whether hand-entered runs count at all. */
-  allowManual: boolean;
-  /** Which trust levels count. Defaults to all four. */
-  allowedTrust: TrustLevel[];
+  /**
+   * Creator switch: a run only counts if it has a Strava activity link attached.
+   * The app only checks that the link is a Strava activity link; friends check the stats themselves.
+   */
+  requireStravaLink: boolean;
   /** Latest time someone may join. Defaults to the end of the window. */
   joinCutoff?: string;
 }
@@ -86,13 +98,17 @@ export interface Challenge {
   title: string;
   format: ChallengeFormat;
   rules: ChallengeRules;
-  startsAt: string;
-  endsAt: string;
-  /** Runs that started in the window may still arrive until this time. */
-  graceEndsAt: string;
+  description?: string;
+  /** How long it runs once started. null = no time limit (Race to Distance only). */
+  duration: ChallengeDuration | null;
+  /** Unset until the challenge starts (created with "Start later" and not started yet). */
+  startsAt?: string;
+  /** Unset while not started, or when there is no time limit. */
+  endsAt?: string;
+  /** Runs that started in the window may still arrive until this time. Unset when endsAt is. */
+  graceEndsAt?: string;
   /** The creator's IANA time zone, shown on the card ("ends Sunday 23:59 GMT"). */
   timeZone: string;
-  stakesText?: string;
   coverUrl?: string;
   visibility: 'private' | 'group';
   rematchOf?: string;
@@ -117,12 +133,10 @@ export interface ChallengeEntry {
 export interface Standing {
   userId: string;
   rank: number;
-  /** The score in the format's own unit: metres for distance formats, days for streak. */
+  /** The score in the format's own unit: metres for distance formats, a count for most_activities. */
   value: number;
   totalDistanceM: number;
   runsCounted: number;
-  /** streak: longest run of consecutive days. */
-  longestStreak?: number;
   /** race_to: when the target was reached. Totals formats: when the final total was reached. */
   finishedAt?: string;
   /** Gap to the person directly above, in the same unit as value. */
@@ -140,6 +154,15 @@ export interface Reaction {
 export interface Comment {
   id: string;
   runId: string;
+  userId: string;
+  body: string;
+  createdAt: string;
+}
+
+/** A message in a challenge's group chat. Only the challenge's members can read or send them. */
+export interface ChatMessage {
+  id: string;
+  challengeId: string;
   userId: string;
   body: string;
   createdAt: string;

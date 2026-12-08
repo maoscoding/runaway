@@ -1,18 +1,18 @@
+import { hasStravaLink } from './links';
 import type {
   ActivityType,
   Challenge,
+  ChallengeDuration,
   ChallengeFormat,
   ChallengeRules,
   ChallengeStatus,
   Participant,
   Run,
-  TrustLevel,
+  StartMode,
 } from './types';
 
 /** Late syncs: a run counts if it started in the window and arrives within this long after the end. */
 export const GRACE_PERIOD_MS = 24 * 3600 * 1000;
-
-export const ALL_TRUST_LEVELS: TrustLevel[] = ['verified', 'synced', 'manual_proof', 'manual'];
 
 export const ACTIVITY_LABELS: Record<ActivityType, string> = {
   run: 'Run',
@@ -24,60 +24,136 @@ export const ACTIVITY_LABELS: Record<ActivityType, string> = {
 
 export const FORMAT_INFO: Record<ChallengeFormat, { name: string; blurb: string }> = {
   race_to: {
-    name: 'Race to X',
-    blurb: 'First to reach the distance wins. If nobody makes it, most distance wins.',
+    name: 'Race to Distance',
+    blurb: 'First to reach the distance wins. If the cutoff comes first, most distance wins.',
   },
   most_distance: {
-    name: 'Most distance',
-    blurb: 'Highest total distance before the window closes.',
+    name: 'Most Distance',
+    blurb: 'Highest total distance before the time is up.',
   },
-  streak: {
-    name: 'Most run days',
-    blurb: 'Most days with a run of at least the set distance.',
+  most_activities: {
+    name: 'Most Activities',
+    blurb: 'Most runs that count before the time is up.',
   },
 };
 
-/** Preset windows from the concept doc; "custom" lets the creator pick dates. */
-export const WINDOW_PRESETS = [
-  { key: '3d', label: '3 days', days: 3 },
-  { key: '7d', label: '7 days', days: 7 },
-  { key: '14d', label: '2 weeks', days: 14 },
-  { key: '30d', label: 'A month', days: 30 },
-] as const;
+export interface DurationOption {
+  key: string;
+  label: string;
+  /** null = no time limit. */
+  duration: ChallengeDuration | null;
+}
+
+/** Race to Distance: a cutoff, or none. "custom" (a number of days) is handled by the form. */
+export const RACE_CUTOFF_OPTIONS: DurationOption[] = [
+  { key: 'none', label: 'No time limit', duration: null },
+  { key: '7d', label: '7 days', duration: { unit: 'days', count: 7 } },
+  { key: '1m', label: 'One month', duration: { unit: 'months', count: 1 } },
+];
+
+/** Most Distance and Most Activities always have a fixed length. */
+export const DURATION_OPTIONS: DurationOption[] = [
+  { key: '7d', label: '7 days', duration: { unit: 'days', count: 7 } },
+  { key: '14d', label: '14 days', duration: { unit: 'days', count: 14 } },
+  { key: '30d', label: '30 days', duration: { unit: 'days', count: 30 } },
+];
+
+/** Longest custom cutoff for Race to Distance. */
+export const MAX_CUSTOM_DAYS = 365;
+
+/** Formats where a challenge may run with no time limit. */
+export function allowsNoTimeLimit(format: ChallengeFormat): boolean {
+  return format === 'race_to';
+}
 
 export function defaultRules(format: ChallengeFormat): ChallengeRules {
   return {
     targetM: format === 'race_to' ? 100_000 : undefined,
-    streakDayMinM: format === 'streak' ? 2_000 : undefined,
     activityTypes: ['run', 'trail_run', 'treadmill'],
     minDistanceM: 1_000,
-    allowManual: true,
-    allowedTrust: [...ALL_TRUST_LEVELS],
+    requireStravaLink: false,
   };
+}
+
+/** The end of a challenge that starts at `startsAt`. "One month" is a calendar month (UTC). */
+export function endFor(startsAt: string, duration: ChallengeDuration | null): string | undefined {
+  if (!duration) return undefined;
+  const d = new Date(startsAt);
+  if (duration.unit === 'months') d.setUTCMonth(d.getUTCMonth() + duration.count);
+  else d.setTime(d.getTime() + duration.count * 24 * 3600 * 1000);
+  return d.toISOString();
+}
+
+/** startsAt, endsAt and graceEndsAt for a challenge starting at `startsAt`. */
+export function windowFor(startsAt: string, duration: ChallengeDuration | null) {
+  const endsAt = endFor(startsAt, duration);
+  const graceEndsAt = endsAt ? new Date(Date.parse(endsAt) + GRACE_PERIOD_MS).toISOString() : undefined;
+  return { startsAt, endsAt, graceEndsAt };
+}
+
+/**
+ * The window a new challenge gets from its start option.
+ * manual: no start yet; the creator presses Start later (then windowFor(now) applies).
+ */
+export function initialWindow(
+  startMode: StartMode,
+  duration: ChallengeDuration | null,
+  now: Date,
+  scheduledAt?: string,
+): { startsAt?: string; endsAt?: string; graceEndsAt?: string } {
+  if (startMode === 'manual') return {};
+  if (startMode === 'scheduled') {
+    if (!scheduledAt || Number.isNaN(Date.parse(scheduledAt))) throw new Error('Pick a start date and time.');
+    if (Date.parse(scheduledAt) <= now.getTime()) throw new Error('Pick a start time in the future.');
+    return windowFor(new Date(scheduledAt).toISOString(), duration);
+  }
+  return windowFor(now.toISOString(), duration);
+}
+
+export function durationLabel(duration: ChallengeDuration | null): string {
+  if (!duration) return 'No time limit';
+  if (duration.unit === 'months') return duration.count === 1 ? 'One month' : `${duration.count} months`;
+  return duration.count === 1 ? '1 day' : `${duration.count} days`;
 }
 
 export function challengeStatus(challenge: Challenge, now: Date = new Date()): ChallengeStatus {
   const t = now.getTime();
+  if (!challenge.startsAt) return 'not_started';
   if (t < Date.parse(challenge.startsAt)) return 'scheduled';
-  if (t < Date.parse(challenge.endsAt)) return 'live';
-  if (t < Date.parse(challenge.graceEndsAt)) return 'provisional';
+  if (!challenge.endsAt || t < Date.parse(challenge.endsAt)) return 'live';
+  if (challenge.graceEndsAt && t < Date.parse(challenge.graceEndsAt)) return 'provisional';
   return 'final';
 }
 
 export type IneligibleReason =
   | 'not_participant'
+  | 'not_started'
   | 'before_window'
   | 'before_joining'
   | 'after_window'
   | 'arrived_after_grace'
   | 'activity_type'
   | 'too_short'
-  | 'manual_not_allowed'
-  | 'trust_level';
+  | 'strava_link_required';
+
+/** Why a run doesn't count, in words for the run screen. */
+export const INELIGIBLE_LABELS: Record<IneligibleReason, string> = {
+  not_participant: "You're not in this challenge.",
+  not_started: "The challenge hasn't started yet.",
+  before_window: 'You finished it before the challenge started.',
+  before_joining: 'You finished it before you joined.',
+  after_window: 'It started after the challenge ended.',
+  arrived_after_grace: 'It was logged too long after the challenge ended.',
+  activity_type: "This challenge doesn't count that activity type.",
+  too_short: 'It is shorter than the minimum distance for this challenge.',
+  strava_link_required: 'This challenge needs a Strava activity link on the run.',
+};
 
 /**
  * Whether one run counts toward one challenge for one participant.
- * Backdating rule: runs that started before the person joined, or outside the window, never count.
+ * Backdating rule: a run counts if it finished after the challenge started and after the
+ * person joined, and started before the end. So a run you've just finished counts in a
+ * challenge you created or joined while you were out, but older runs never do.
  */
 export function eligibility(
   run: Run,
@@ -88,36 +164,35 @@ export function eligibility(
   if (!participant || participant.status !== 'active' || participant.userId !== run.userId) {
     return fail('not_participant');
   }
+  if (!challenge.startsAt) return fail('not_started');
   const start = Date.parse(run.startTime);
-  if (start < Date.parse(challenge.startsAt)) return fail('before_window');
-  if (start < Date.parse(participant.joinedAt)) return fail('before_joining');
-  if (start >= Date.parse(challenge.endsAt)) return fail('after_window');
-  if (Date.parse(run.createdAt) > Date.parse(challenge.graceEndsAt)) return fail('arrived_after_grace');
+  const end = start + run.durationS * 1000;
+  if (end < Date.parse(challenge.startsAt)) return fail('before_window');
+  if (end < Date.parse(participant.joinedAt)) return fail('before_joining');
+  if (challenge.endsAt && start >= Date.parse(challenge.endsAt)) return fail('after_window');
+  if (challenge.graceEndsAt && Date.parse(run.createdAt) > Date.parse(challenge.graceEndsAt)) {
+    return fail('arrived_after_grace');
+  }
 
   const { rules } = challenge;
   if (!rules.activityTypes.includes(run.activityType)) return fail('activity_type');
   if (run.distanceM < rules.minDistanceM) return fail('too_short');
-  if (run.source === 'manual' && !rules.allowManual) return fail('manual_not_allowed');
-  if (!rules.allowedTrust.includes(run.trustLevel)) return fail('trust_level');
+  if (rules.requireStravaLink && !hasStravaLink(run.attachments)) return fail('strava_link_required');
   return { counts: true };
 }
 
 export function canJoin(challenge: Challenge, now: Date = new Date()): boolean {
   const cutoff = challenge.rules.joinCutoff ?? challenge.endsAt;
-  return now.getTime() < Date.parse(cutoff);
+  return !cutoff || now.getTime() < Date.parse(cutoff);
 }
 
-/** "Rematch": same rules and people, a fresh window of the same length starting now. */
+/** "Rematch": same rules, length and people, starting now. */
 export function rematchWindow(challenge: Challenge, now: Date = new Date()) {
-  const length = Date.parse(challenge.endsAt) - Date.parse(challenge.startsAt);
-  const startsAt = now.toISOString();
-  const endsAt = new Date(now.getTime() + length).toISOString();
-  const graceEndsAt = new Date(now.getTime() + length + GRACE_PERIOD_MS).toISOString();
-  return { startsAt, endsAt, graceEndsAt };
+  return windowFor(now.toISOString(), challenge.duration);
 }
 
-/** "Sunday 23:59 GMT" style label for the end of a challenge, in the challenge's own time zone. */
-export function formatEndsAt(challenge: Challenge): string {
+/** "Sunday 23:59 GMT" style label for the start or end of a challenge, in the challenge's own time zone. */
+export function formatChallengeTime(challenge: Challenge, iso: string): string {
   return new Intl.DateTimeFormat('en-GB', {
     weekday: 'long',
     day: 'numeric',
@@ -126,13 +201,21 @@ export function formatEndsAt(challenge: Challenge): string {
     minute: '2-digit',
     timeZone: challenge.timeZone,
     timeZoneName: 'short',
-  }).format(new Date(challenge.endsAt));
+  }).format(new Date(iso));
+}
+
+/** "Sunday 23:59 GMT" style label for the end of a challenge, in the challenge's own time zone. */
+export function formatEndsAt(challenge: Challenge): string | undefined {
+  return challenge.endsAt ? formatChallengeTime(challenge, challenge.endsAt) : undefined;
 }
 
 export function timeLeftLabel(challenge: Challenge, now: Date = new Date()): string {
   const status = challengeStatus(challenge, now);
-  if (status === 'scheduled') return `Starts in ${durationWords(Date.parse(challenge.startsAt) - now.getTime())}`;
-  if (status === 'live') return `${durationWords(Date.parse(challenge.endsAt) - now.getTime())} left`;
+  if (status === 'not_started') return 'Not started yet';
+  if (status === 'scheduled') return `Starts in ${durationWords(Date.parse(challenge.startsAt!) - now.getTime())}`;
+  if (status === 'live') {
+    return challenge.endsAt ? `${durationWords(Date.parse(challenge.endsAt) - now.getTime())} left` : 'No time limit';
+  }
   if (status === 'provisional') return 'Provisional result';
   return 'Final result';
 }

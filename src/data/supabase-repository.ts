@@ -1,11 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import * as Linking from 'expo-linking';
 
-import { GRACE_PERIOD_MS, eligibility, rematchWindow } from '@/domain/challenge';
+import { eligibility, initialWindow } from '@/domain/challenge';
 import type {
   Attachment,
   Challenge,
   ChallengeEntry,
+  ChatMessage,
   Comment,
   Participant,
   Reaction,
@@ -71,12 +71,13 @@ const toChallenge = (r: Row): Challenge => ({
   creatorId: r.creator_id,
   title: r.title,
   format: r.format,
+  description: r.description ?? undefined,
   rules: r.rules,
-  startsAt: r.starts_at,
-  endsAt: r.ends_at,
-  graceEndsAt: r.grace_ends_at,
+  duration: r.duration ?? null,
+  startsAt: r.starts_at ?? undefined,
+  endsAt: r.ends_at ?? undefined,
+  graceEndsAt: r.grace_ends_at ?? undefined,
   timeZone: r.time_zone,
-  stakesText: r.stakes_text ?? undefined,
   coverUrl: r.cover_url ?? undefined,
   visibility: r.visibility,
   rematchOf: r.rematch_of ?? undefined,
@@ -141,11 +142,22 @@ export class SupabaseRepository implements Repository {
     return toUser(row);
   }
 
+  async signInAsGuest(displayName: string) {
+    // Supabase anonymous sign-in ("Allow anonymous sign-ins" must be on). The profile trigger
+    // picks up display_name. The session lives in AsyncStorage, so the account is tied to this phone.
+    const { error } = await this.db.auth.signInAnonymously({ options: { data: { display_name: displayName } } });
+    if (error) throw new Error(error.message);
+  }
+
   async signInWithEmail(email: string) {
-    const { error } = await this.db.auth.signInWithOtp({
-      email,
-      options: { emailRedirectTo: Linking.createURL('/') },
-    });
+    // A typed code rather than a link: links can't open Expo Go reliably on a friend's phone.
+    // The Supabase email templates must show {{ .Token }} (see README, "Supabase setup").
+    const { error } = await this.db.auth.signInWithOtp({ email, options: { shouldCreateUser: true } });
+    if (error) throw new Error(error.message);
+  }
+
+  async verifyEmailCode(email: string, code: string) {
+    const { error } = await this.db.auth.verifyOtp({ email, token: code, type: 'email' });
     if (error) throw new Error(error.message);
   }
 
@@ -162,7 +174,18 @@ export class SupabaseRepository implements Repository {
       .map((r) => r.challenges)
       .filter(Boolean)
       .map(toChallenge)
-      .sort((a, b) => b.startsAt.localeCompare(a.startsAt));
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  async listMyMemberships() {
+    const id = await this.myId();
+    const rows = check(
+      await this.db.from('participants').select('*, challenges(*)').eq('user_id', id).eq('status', 'active'),
+    ) as Row[];
+    return rows
+      .filter((r) => r.challenges)
+      .map((r) => ({ challenge: toChallenge(r.challenges), participant: toParticipant(r) }))
+      .sort((a, b) => b.challenge.createdAt.localeCompare(a.challenge.createdAt));
   }
 
   async getChallenge(id: string): Promise<ChallengeDetail> {
@@ -174,14 +197,15 @@ export class SupabaseRepository implements Repository {
     ]);
     const c = toChallenge(challenge);
     const userIds = (participants as Row[]).map((p) => p.user_id);
-    const runs = check(
-      await this.db
-        .from('runs')
-        .select(RUN_SELECT)
-        .in('user_id', userIds)
-        .gte('start_time', c.startsAt)
-        .lt('start_time', c.endsAt),
-    ) as Row[];
+    let runs: Row[] = [];
+    if (c.startsAt) {
+      // A run counts if it finished after the start, so also fetch runs that began up to a day earlier;
+      // eligibility() makes the exact call.
+      const from = new Date(Date.parse(c.startsAt) - 24 * 3600 * 1000).toISOString();
+      let query = this.db.from('runs').select(RUN_SELECT).in('user_id', userIds).gte('start_time', from);
+      if (c.endsAt) query = query.lt('start_time', c.endsAt);
+      runs = check(await query) as Row[];
+    }
     return {
       challenge: c,
       participants: (participants as Row[]).map(toParticipant),
@@ -194,31 +218,40 @@ export class SupabaseRepository implements Repository {
 
   async createChallenge(input: NewChallengeInput) {
     const me = await this.myId();
+    const window = initialWindow(input.startMode, input.duration, new Date(), input.startsAt);
     const row = check(
       await this.db
         .from('challenges')
         .insert({
           creator_id: me,
           title: input.title,
+          description: input.description,
           format: input.format,
           rules: input.rules,
-          starts_at: input.startsAt,
-          ends_at: input.endsAt,
-          grace_ends_at: new Date(Date.parse(input.endsAt) + GRACE_PERIOD_MS).toISOString(),
+          duration: input.duration,
+          starts_at: window.startsAt ?? null,
+          ends_at: window.endsAt ?? null,
+          grace_ends_at: window.graceEndsAt ?? null,
           time_zone: input.timeZone,
-          stakes_text: input.stakesText,
         })
         .select('*')
         .single(),
     );
-    check(await this.db.from('participants').insert({ challenge_id: row.id, user_id: me, joined_at: input.startsAt }));
+    check(await this.db.from('participants').insert({ challenge_id: row.id, user_id: me }));
     check(await this.db.from('invites').insert({ challenge_id: row.id, created_by: me }));
+    return toChallenge(row);
+  }
+
+  async startChallenge(challengeId: string) {
+    // The server sets the start to its own clock and works out the end from the duration.
+    check(await this.db.rpc('start_challenge', { challenge: challengeId }));
+    const row = check(await this.db.from('challenges').select('*').eq('id', challengeId).single());
     return toChallenge(row);
   }
 
   async rematch(challengeId: string) {
     const { challenge } = await this.getChallenge(challengeId);
-    const next = await this.createChallenge({ ...challenge, ...rematchWindow(challenge) });
+    const next = await this.createChallenge({ ...challenge, startMode: 'now', startsAt: undefined });
     check(await this.db.from('challenges').update({ rematch_of: challenge.id }).eq('id', next.id));
     // Everyone else gets an inbox invite to the rematch (sent by a server function; see README).
     return next;
@@ -232,8 +265,8 @@ export class SupabaseRepository implements Repository {
       challengeId: r.challenge_id,
       title: r.title,
       format: r.format,
-      startsAt: r.starts_at,
-      endsAt: r.ends_at,
+      startsAt: r.starts_at ?? undefined,
+      endsAt: r.ends_at ?? undefined,
       participantCount: Number(r.participant_count),
     };
   }
@@ -359,7 +392,57 @@ export class SupabaseRepository implements Repository {
     const me = await this.myId();
     check(await this.db.from('comments').insert({ run_id: runId, user_id: me, body }));
   }
+
+  // RLS on challenge_messages limits reading and posting to the challenge's members.
+  async listMessages(challengeId: string) {
+    const rows = check(
+      await this.db
+        .from('challenge_messages')
+        .select('*')
+        .eq('challenge_id', challengeId)
+        .order('created_at', { ascending: true })
+        .limit(500),
+    ) as Row[];
+    return rows.map(toMessage);
+  }
+
+  async sendMessage(challengeId: string, body: string) {
+    const me = await this.myId();
+    const text = body.trim();
+    if (!text) throw new Error('Write a message first.');
+    const row = check(
+      await this.db
+        .from('challenge_messages')
+        .insert({ challenge_id: challengeId, user_id: me, body: text.slice(0, 1000) })
+        .select('*')
+        .single(),
+    );
+    return toMessage(row);
+  }
+
+  subscribeToMessages(challengeId: string, onMessage: (message: ChatMessage) => void) {
+    // Supabase Realtime checks RLS before delivering each row, so only members get messages.
+    const channel = this.db
+      .channel(`challenge-chat:${challengeId}`)
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'challenge_messages', filter: `challenge_id=eq.${challengeId}` },
+        (payload) => onMessage(toMessage(payload.new as Row)),
+      )
+      .subscribe();
+    return () => {
+      this.db.removeChannel(channel);
+    };
+  }
 }
+
+const toMessage = (r: Row): ChatMessage => ({
+  id: r.id,
+  challengeId: r.challenge_id,
+  userId: r.user_id,
+  body: r.body,
+  createdAt: r.created_at,
+});
 
 const toReaction = (r: Row): Reaction => ({
   id: r.id,
